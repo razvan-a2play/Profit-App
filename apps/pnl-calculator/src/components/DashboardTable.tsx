@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import { findPackagingSavings, findSippOpportunity, findWeightSavings } from "@platform/calc";
+import { caScheduleFor, findPackagingSavings, findSippOpportunity, findWeightSavings } from "@platform/calc";
 import {
   CLOSE_CUT_CM,
   CLOSE_CUT_KG,
@@ -17,11 +17,13 @@ import {
   type LibrarySource,
   type VersionStatus,
 } from "@/lib/dashboard-data";
-import { computeMetrics, fbaInputFor } from "@/lib/dashboard-calc";
+import { computeCanadaMetrics, computeMetrics, fbaInputFor } from "@/lib/dashboard-calc";
 import { useFeeSchedule } from "@/lib/fee-schedule";
+import { useMarketplace } from "@/lib/marketplace";
+import { cadPerUsdOf, fmtCad, fmtUsd } from "@/lib/canada-pnl";
 
 interface Overrides {
-  [sku: string]: { desiredPrice?: number; tacosPercent?: number };
+  [sku: string]: { desiredPrice?: number; caPrice?: number; tacosPercent?: number };
 }
 
 type StatusFilter = "all" | "live" | "withVersion" | "none";
@@ -29,6 +31,10 @@ type StatusFilter = "all" | "live" | "withVersion" | "none";
 export default function DashboardTable() {
   const { toast } = useToast();
   const { schedule } = useFeeSchedule();
+  // Amazon US or Amazon.ca rows, from the switch at the top of the page.
+  const { marketplace } = useMarketplace();
+  const isCanada = marketplace === "CA";
+  const caPeakEstimate = caScheduleFor(schedule).peakEstimate;
   const [rows, setRows] = useState<DashboardRow[] | null>(null);
   const [library, setLibrary] = useState<LibrarySource | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -80,6 +86,8 @@ export default function DashboardTable() {
 
   const getDesiredPrice = (r: DashboardRow): number =>
     overrides[r.sku]?.desiredPrice ?? Number(r.versionData?.sellingPrice ?? 0);
+  const getCaPrice = (r: DashboardRow): number =>
+    overrides[r.sku]?.caPrice ?? Number(r.versionData?.caSellingPrice ?? 0);
   const getTacosPercent = (r: DashboardRow): number =>
     overrides[r.sku]?.tacosPercent ?? Number(r.versionData?.marketingTacosPercentage ?? 0);
 
@@ -120,11 +128,11 @@ export default function DashboardTable() {
     }
     return cache.get(key)!;
   };
-  const packagingCount = (filteredRows ?? []).filter((r) => packagingFor(r).best).length;
+  const packagingCount = isCanada ? 0 : (filteredRows ?? []).filter((r) => packagingFor(r).best).length;
 
   const setOverride = (
     sku: string,
-    patch: Partial<{ desiredPrice: number; tacosPercent: number }>,
+    patch: Partial<{ desiredPrice: number; caPrice: number; tacosPercent: number }>,
   ) => {
     setOverrides((prev) => ({ ...prev, [sku]: { ...prev[sku], ...patch } }));
   };
@@ -228,7 +236,16 @@ export default function DashboardTable() {
           exact change.
         </p>
       )}
-      {schedule.peakEstimate && (
+      {isCanada && (
+        <p className="mb-2 text-xs text-muted-foreground">
+          Amazon.ca, in Canadian dollars ({schedule.label}). COGS and freight are converted at CA$
+          {cadPerUsdOf(rows.find((r) => r.versionData)?.versionData ?? undefined)} per US$1 (Fees Configuration in the
+          calculator). Products without an Amazon.ca price show no profit until you type one. Returns aren&apos;t
+          included, as on the US view.
+          {caPeakEstimate && <span className="text-amber-700"> FBA fees include estimated holiday peak fees. {caPeakEstimate}</span>}
+        </p>
+      )}
+      {!isCanada && schedule.peakEstimate && (
         <p className="mb-2 text-xs text-amber-700">
           {schedule.label}: FBA fees marked <span className="font-semibold">est.</span> include estimated
           holiday peak fees, and so do Total Costs, Net Profit and Margin. {schedule.peakEstimate}
@@ -246,12 +263,13 @@ export default function DashboardTable() {
               <Th className="text-left">SKU</Th>
               <Th>Status</Th>
               <Th className="text-left">Country</Th>
-              <Th>Desired price</Th>
+              {isCanada && <Th className="text-left">Ships from</Th>}
+              <Th>{isCanada ? "Amazon.ca price (CA$)" : "Desired price"}</Th>
               <Th>COGS<br/><span className="font-normal normal-case opacity-70">app</span></Th>
-              <Th>COGS<br/><span className="font-normal normal-case opacity-70">Helium10</span></Th>
-              <Th>Δ COGS</Th>
+              {!isCanada && <Th>COGS<br/><span className="font-normal normal-case opacity-70">Helium10</span></Th>}
+              {!isCanada && <Th>Δ COGS</Th>}
               <Th>Referral</Th>
-              <Th title={`${schedule.label}: fulfillment fee for the price column + ${(schedule.fuelSurchargeRate * 100).toFixed(1)}% fuel surcharge − SIPP + battery, weighted 9 months non-peak / 3 peak${schedule.peakEstimate ? " (peak estimated)" : ""}`}>
+              <Th title={isCanada ? `${schedule.label}: Amazon.ca fulfilment fee + 3.5% fuel surcharge − SIPP, weighted 9 months non-peak / 3 peak` : `${schedule.label}: fulfillment fee for the price column + ${(schedule.fuelSurchargeRate * 100).toFixed(1)}% fuel surcharge − SIPP + battery, weighted 9 months non-peak / 3 peak${schedule.peakEstimate ? " (peak estimated)" : ""}`}>
                 FBA fee
               </Th>
               <Th>Ship&nbsp;+&nbsp;Storage</Th>
@@ -266,6 +284,81 @@ export default function DashboardTable() {
             {filteredRows!.map((row, idx) => {
               const edited = overrides[row.sku];
               const hasData = row.versionData !== null;
+              if (isCanada) {
+                const caPrice = getCaPrice(row);
+                const tacos = getTacosPercent(row);
+                const c = hasData && caPrice > 0 ? computeCanadaMetrics(row.versionData!, caPrice, tacos, schedule) : null;
+                const band = !c ? "none" : c.netProfitPercent >= 25 ? "good" : c.netProfitPercent >= 15 ? "ok" : "bad";
+                const bandCls = band === "good" ? "text-success" : band === "ok" ? "text-warning" : band === "bad" ? "text-destructive" : "text-muted-foreground";
+                const route = row.versionData?.caFulfillment === "remote" ? "remote" : "ca-fba";
+                return (
+                  <tr key={row.sku} className={`border-t hover:bg-muted/40 ${edited ? "bg-warning-light/30" : ""} ${!hasData ? "opacity-70" : ""}`}>
+                    <Td className="text-muted-foreground">{idx + 1}</Td>
+                    <Td className="max-w-[280px]">
+                      <div className="font-medium truncate" title={row.productName}>{row.productName}</div>
+                      {row.supplier ? (
+                        <div className="text-xs text-muted-foreground truncate" title={row.supplier}>{row.supplier}</div>
+                      ) : (
+                        row.libraryStatus && <div className="text-xs text-muted-foreground">Product Library · {row.libraryStatus}</div>
+                      )}
+                    </Td>
+                    <Td className="font-mono text-xs">{row.asin ?? "—"}</Td>
+                    <Td className="font-mono text-xs">{row.sku}</Td>
+                    <Td><StatusBadge status={row.versionStatus} /></Td>
+                    <Td>CA</Td>
+                    <Td className="text-xs">{hasData ? (route === "remote" ? "US (Remote)" : "Canada") : "—"}</Td>
+                    <Td>
+                      {hasData ? (
+                        <Input
+                          type="number"
+                          step="0.01"
+                          value={caPrice || ""}
+                          placeholder="CA$"
+                          onChange={(e) => setOverride(row.sku, { caPrice: parseFloat(e.target.value) || 0 })}
+                          className="h-8 w-24 text-right font-mono"
+                        />
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </Td>
+                    <Td className="text-right font-mono">{c ? fmtCad(c.cogsCad) : "—"}</Td>
+                    <Td className="text-right font-mono">{c ? fmtCad(c.referralFeeCad) : "—"}</Td>
+                    <Td className="text-right font-mono" title={c?.unavailable ?? c?.peakEstimate ?? undefined}>
+                      {c ? (c.unavailable ? <span className="font-sans text-xs text-destructive">no rate</span> : fmtCad(c.fbaFeeCad)) : "—"}
+                      {c?.peakEstimate && !c.unavailable && <span className="ml-1 font-sans text-xs text-amber-700">est.</span>}
+                    </Td>
+                    <Td className="text-right font-mono">{c ? fmtCad(c.shippingStorageCad) : "—"}</Td>
+                    <Td>
+                      {hasData ? (
+                        <Input
+                          type="number"
+                          step="0.1"
+                          value={tacos}
+                          onChange={(e) => setOverride(row.sku, { tacosPercent: parseFloat(e.target.value) || 0 })}
+                          className="h-8 w-20 text-right font-mono"
+                        />
+                      ) : (
+                        <span className="text-muted-foreground">—</span>
+                      )}
+                    </Td>
+                    <Td className="text-right font-mono">{c ? fmtCad(c.tacosCad) : "—"}</Td>
+                    <Td className="text-right font-mono">{c ? fmtCad(c.totalCostsCad) : "—"}</Td>
+                    <Td className={`text-right font-mono font-semibold ${bandCls}`}>
+                      {c ? (
+                        <>
+                          {fmtCad(c.netProfitCad)}
+                          <span className="block text-xs font-normal text-muted-foreground">{fmtUsd(c.netProfitUsd)}</span>
+                        </>
+                      ) : hasData ? (
+                        <span className="font-sans text-xs font-normal">no CA price</span>
+                      ) : (
+                        "—"
+                      )}
+                    </Td>
+                    <Td className={`text-right font-mono font-semibold ${bandCls}`}>{c ? `${c.netProfitPercent.toFixed(1)}%` : "—"}</Td>
+                  </tr>
+                );
+              }
               const desiredPrice = getDesiredPrice(row);
               const tacosPercent = getTacosPercent(row);
               const m = hasData

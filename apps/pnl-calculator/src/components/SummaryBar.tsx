@@ -16,6 +16,10 @@ interface SummaryBarProps {
    * fees Amazon hasn't published). Shown as "est." with this as the tooltip.
    */
   costEstimateNote?: string | null;
+  /** Money prefix for the single-channel bar, e.g. "CA$". Defaults to "$". */
+  currency?: string;
+  /** Shown after the profit, e.g. the profit in US dollars. */
+  profitNote?: string;
   // TikTok Shop specific props
   showTikTokDual?: boolean;
   mcfData?: {
@@ -40,6 +44,8 @@ const SummaryBar: React.FC<SummaryBarProps> = ({
   tacosPercent,
   onSellingPriceChange,
   costEstimateNote = null,
+  currency = "$",
+  profitNote,
   showTikTokDual = false,
   mcfData,
   fbtData,
@@ -191,17 +197,17 @@ const SummaryBar: React.FC<SummaryBarProps> = ({
                 className="font-semibold focus:outline-none hover:underline"
                 aria-label="Click to edit selling price"
               >
-                ${fmt(sellingPrice).toFixed(2)}
+                {currency}{fmt(sellingPrice).toFixed(2)}
               </button>
             )
           ) : (
-            <span className="font-semibold">${fmt(sellingPrice).toFixed(2)}</span>
+            <span className="font-semibold">{currency}{fmt(sellingPrice).toFixed(2)}</span>
           )}
         </div>
         <div className="h-5 w-px bg-border/70" />
         <div className="flex items-center gap-2">
           <span className="text-xs md:text-sm text-muted-foreground">Cost</span>
-          <span className="font-semibold">${fmt(totalCost).toFixed(2)}</span>
+          <span className="font-semibold">{currency}{fmt(totalCost).toFixed(2)}</span>
           {costEstimateNote && (
             <span
               className="text-xs text-amber-700 cursor-help"
@@ -216,8 +222,9 @@ const SummaryBar: React.FC<SummaryBarProps> = ({
           <TrendingUp className={`h-4 w-4 ${positive ? "text-primary" : "text-destructive"}`} />
           <span className="text-xs md:text-sm text-muted-foreground">Profit</span>
           <span className={`font-semibold ${positive ? "text-primary" : "text-destructive"}`}>
-            ${fmt(profit).toFixed(2)}
+            {currency}{fmt(profit).toFixed(2)}
           </span>
+          {profitNote && <span className="text-xs text-muted-foreground whitespace-nowrap">{profitNote}</span>}
         </div>
         <div className="h-5 w-px bg-border/70" />
         <div className="flex items-center gap-2">

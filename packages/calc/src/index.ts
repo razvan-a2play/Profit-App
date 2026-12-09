@@ -5,6 +5,7 @@ export * from "./fbaFees";
 export * from "./feeSchedules";
 export * from "./amazonFees";
 export * from "./awdFees";
+export * from "./canadaFees";
 export * from "./packagingSavings";
 export * from "./feeAudit";
 export * from "./referralFeeCalculations";

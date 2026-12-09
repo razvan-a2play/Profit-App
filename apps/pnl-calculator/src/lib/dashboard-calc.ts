@@ -19,6 +19,7 @@ import {
   type FeeSchedule,
 } from "@platform/calc";
 import type { Product } from "@/types/product";
+import { computeCanadaPnl } from "./canada-pnl";
 
 export interface DashboardMetrics {
   cogs: number;
@@ -135,4 +136,56 @@ function round2(v: number): number {
 }
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
+}
+
+export interface CanadaDashboardMetrics {
+  route: "ca-fba" | "remote";
+  cogsCad: number;
+  referralFeeCad: number;
+  fbaFeeCad: number;
+  shippingStorageCad: number;
+  tacosCad: number;
+  totalCostsCad: number;
+  netProfitCad: number;
+  netProfitUsd: number;
+  netProfitPercent: number;
+  peakEstimate: string | null;
+  unavailable: string | null;
+}
+
+/**
+ * Amazon.ca row: same assumptions as the US row (no returns; a Remote
+ * Fulfillment product's US freight + storage is the 100% FBA figure above).
+ */
+export function computeCanadaMetrics(
+  product: Product,
+  priceCad: number,
+  tacosPercent: number,
+  schedule: FeeSchedule,
+): CanadaDashboardMetrics {
+  const us = computeMetrics(product, Number(product.sellingPrice ?? 0), 0, schedule);
+  const pnl = computeCanadaPnl({
+    product,
+    schedule,
+    priceCad,
+    tacosPercent,
+    factoryUsd: computeCogs(product),
+    cbmPerUnit: us.cbmPerUnit,
+    usShippingStorageUsd: us.shippingStorage,
+    returnsPercent: 0,
+  });
+  return {
+    route: pnl.fulfillment,
+    cogsCad: round2(pnl.factoryCad),
+    referralFeeCad: round2(pnl.fees.referralFee + pnl.fees.closingFee),
+    fbaFeeCad: round2(pnl.fees.fbaWeighted),
+    shippingStorageCad: round2(pnl.shippingStorageCad),
+    tacosCad: round2(pnl.marketingCad),
+    totalCostsCad: round2(pnl.totalCostCad),
+    netProfitCad: round2(pnl.profitCad),
+    netProfitUsd: round2(pnl.profitUsd),
+    netProfitPercent: round1(pnl.marginPercent),
+    peakEstimate: pnl.fees.peakEstimate,
+    unavailable: pnl.fees.unavailable,
+  };
 }

@@ -60,6 +60,15 @@ export interface Product {
   awdLocation?: "east-south" | "west-coast" | "wcp-carton" | "wcp-pallet";
   /** Amazon's AWD rate tier. */
   awdRateTier?: "base" | "smart" | "managed";
+  // Amazon.ca
+  /** Amazon.ca selling price, CAD. */
+  caSellingPrice?: number;
+  /** How Canadian orders are filled: stock in Canada, or Remote Fulfillment from the US. */
+  caFulfillment?: "ca-fba" | "remote";
+  /** Global: Canadian dollars per US dollar. */
+  cadPerUsd?: number;
+  /** Global: freight to Amazon.ca per CBM, US$. */
+  caFreightPerCbm?: number;
   amazonFBAAVGFee: number;
   // Hazmat Storage Fees
   hazmatStorageFeeNonPeak: number;

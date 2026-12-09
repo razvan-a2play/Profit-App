@@ -3,6 +3,7 @@ import DashboardTable from "@/components/DashboardTable";
 import ErrorBoundary from "@/components/ErrorBoundary";
 import { UserMenu } from "@/components/UserMenu";
 import { FeeScheduleSelect } from "@/lib/fee-schedule";
+import { MarketplaceSwitch } from "@/lib/marketplace";
 
 export const dynamic = "force-dynamic";
 
@@ -13,6 +14,7 @@ export default function DashboardPage() {
         <main className="min-h-screen bg-gradient-to-br from-primary-light via-background to-accent-light p-4 md:p-6">
           <div className="max-w-[1600px] mx-auto">
             <div className="flex flex-wrap justify-end items-center gap-3 mb-2">
+              <MarketplaceSwitch />
               <FeeScheduleSelect />
               <UserMenu />
             </div>

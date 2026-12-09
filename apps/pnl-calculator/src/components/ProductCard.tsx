@@ -52,6 +52,9 @@ import {
 const BOX_SEARCH_CM = { oneSide: 10, twoSides: 5 };
 import { useFeeSchedule } from '@/lib/fee-schedule';
 import SummaryBar from './SummaryBar';
+import AmazonCanadaSection from './AmazonCanadaSection';
+import { computeCanadaPnl, caFulfillmentOf, fmtUsd } from '@/lib/canada-pnl';
+import { CA_FULFILLMENT_LABEL, type CaFulfillment } from '@platform/calc';
 
 // Marketing Percentage Input Component to handle controlled input with local state
 interface MarketingPercentageInputProps {
@@ -116,6 +119,8 @@ interface ProductCardProps {
   showShopify?: boolean;
   calculatorMode?: 'pre-launch' | 'legacy' | null;
   showSummaryBar?: boolean;
+  /** Amazon US or Amazon.ca, from the switch at the top of the page. */
+  marketplace?: 'US' | 'CA';
 }
 
 const categories = [
@@ -161,7 +166,9 @@ const ProductCard = memo<ProductCardProps>(({
   showShopify = false,
   calculatorMode,
   showSummaryBar = false,
+  marketplace = 'US',
 }) => {
+  const isCanada = marketplace === 'CA';
   // Performance monitoring
   usePerformanceMonitor('ProductCard');
   // Use Supabase hooks for data management
@@ -285,7 +292,7 @@ const ProductCard = memo<ProductCardProps>(({
   // FBA fee check: the smallest weight or box change (any size within reach)
   // that drops the unit to a cheaper tier or weight band.
   const feeCheck = useMemo(() => {
-    if (!showAmazonFBA) return null;
+    if (!showAmazonFBA || isCanada) return null;
     return {
       box: findPackagingSavings(feeInput, feeSchedule, {
         maxReductionCm: BOX_SEARCH_CM.oneSide,
@@ -303,7 +310,7 @@ const ProductCard = memo<ProductCardProps>(({
         storageMonths: product.storageMonths ?? 1,
       }),
     };
-  }, [feeInput, feeSchedule, showAmazonFBA, product.cbmCost, product.amazonFBAStorageFeeNonPeak, product.amazonFBAStorageFeePeak, product.storageMonths]);
+  }, [feeInput, feeSchedule, showAmazonFBA, isCanada, product.cbmCost, product.amazonFBAStorageFeeNonPeak, product.amazonFBAStorageFeePeak, product.storageMonths]);
 
   const referralData = useMemo(() => (
     calculateReferralFee(product.category, product.sellingPrice ?? 0)
@@ -720,6 +727,10 @@ const ProductCard = memo<ProductCardProps>(({
   // Calculate different total costs based on context
   let totalCost = (product.cost ?? 0) + (product.retailBoxCost ?? 0) + (product.cardCost ?? 0) + (product.userManualCost ?? 0) + additionalCostsTotal;
   
+  // US shipping & storage per unit (US$), as the US P&L computes it. Amazon.ca
+  // Remote Fulfillment ships from this same US stock.
+  let usShippingStorageUsd = 0;
+
   // For Amazon FBA context, use the specified formula
   if (showAmazonFBA) {
     // Factory Price Inputs
@@ -760,6 +771,7 @@ const ProductCard = memo<ProductCardProps>(({
     } else {
       shippingStorageTotal = shippingToAMZCost + storageFBACost;
     }
+    usShippingStorageUsd = shippingStorageTotal;
     
     // Marketing TACOS calculation (dynamic from current percentage)
     const marketingTacos = product.sellingPrice * (marketingPercentLocal || 0) / 100;
@@ -791,6 +803,20 @@ const ProductCard = memo<ProductCardProps>(({
   
   const profit = (product.sellingPrice ?? 0) - totalCost;
   const profitMargin = (product.sellingPrice ?? 0) > 0 ? (profit / (product.sellingPrice ?? 0)) * 100 : 0;
+
+  // Amazon.ca P&L (CAD, profit also in US$), when the page is on Amazon.ca.
+  const canadaPnl = isCanada && showAmazonFBA
+    ? computeCanadaPnl({
+        product,
+        schedule: feeSchedule,
+        priceCad: product.caSellingPrice ?? 0,
+        tacosPercent: marketingPercentLocal || 0,
+        factoryUsd: calculateFactoryPriceInputs(product, additionalCostsTotal),
+        cbmPerUnit: memoizedCBMResult.cbmPerUnit,
+        usShippingStorageUsd,
+        returnsPercent: product.estimatedReturnsPercentage ?? 0,
+      })
+    : null;
   
   // Prepare debug data for UI display
   const debugData = {
@@ -1114,6 +1140,52 @@ const ProductCard = memo<ProductCardProps>(({
                 </div>
               )}
 
+              {isCanada ? (
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <Label htmlFor={`ca-price-${product.id}`} className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+                      <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
+                      Amazon.ca selling price (CA$) <span className="text-red-500">*</span>
+                    </Label>
+                    <div className="relative">
+                      <Input
+                        id={`ca-price-${product.id}`}
+                        type="number"
+                        value={product.caSellingPrice ?? ''}
+                        onChange={(e) => updateProduct(product.id, 'caSellingPrice', e.target.value === '' ? undefined : parseFloat(e.target.value) || 0)}
+                        step="0.01"
+                        placeholder="0.00"
+                        className={`h-11 pl-12 border-2 hover:border-blue-300 focus:border-blue-500 transition-colors ${(product.caSellingPrice ?? 0) <= 0 ? 'border-red-300 bg-red-50/40' : ''}`}
+                      />
+                      <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-sm text-gray-400">CA$</span>
+                    </div>
+                    {(product.sellingPrice ?? 0) > 0 && (
+                      <p className="text-xs text-muted-foreground">Amazon US price: ${(product.sellingPrice ?? 0).toFixed(2)}</p>
+                    )}
+                  </div>
+                  <div className="space-y-2">
+                    <Label className="text-sm font-semibold text-gray-700 flex items-center gap-2">
+                      <div className="w-2 h-2 rounded-full bg-red-500"></div>
+                      Canadian orders ship from
+                    </Label>
+                    <Select
+                      value={caFulfillmentOf(product)}
+                      onValueChange={(value) => updateProduct(product.id, 'caFulfillment', value as CaFulfillment)}
+                    >
+                      <SelectTrigger className="h-11 border-2 hover:border-blue-300 focus:border-blue-500 transition-colors">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {(Object.keys(CA_FULFILLMENT_LABEL) as CaFulfillment[]).map((route) => (
+                          <SelectItem key={route} value={route}>
+                            {CA_FULFILLMENT_LABEL[route]}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+              ) : (
               <div className="space-y-2">
                 <Label className="text-sm font-semibold text-gray-700 flex items-center gap-2">
                   <div className="w-2 h-2 rounded-full bg-emerald-500"></div>
@@ -1131,6 +1203,7 @@ const ProductCard = memo<ProductCardProps>(({
                   <DollarSign className="absolute left-2.5 top-1/2 transform -translate-y-1/2 w-4 h-4 text-gray-400" />
                 </div>
               </div>
+              )}
               
               {/* Hazmat and Batteries Checkboxes */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
@@ -3012,7 +3085,7 @@ const ProductCard = memo<ProductCardProps>(({
         )}
 
         {/* Show Amazon FBA specific sections only when FBA button is active */}
-        {showAmazonFBA && (
+        {showAmazonFBA && !isCanada && (
         <>
         {/* FBA Calculation Component */}
         <div className="mb-8">
@@ -3669,6 +3742,35 @@ const ProductCard = memo<ProductCardProps>(({
         />
       )}
         </>
+        )}
+
+        {/* Amazon.ca, when the page is switched to Canada */}
+        {canadaPnl && (
+          <>
+            <AmazonCanadaSection
+              product={product}
+              updateProduct={updateProduct}
+              pnl={canadaPnl}
+              schedule={feeSchedule}
+              cbmPerUnit={memoizedCBMResult.cbmPerUnit}
+              usShippingStorageUsd={usShippingStorageUsd}
+              marketingPercent={marketingPercentLocal}
+              onMarketingPercentChange={updateMarketingPercentLocal}
+            />
+            {showSummaryBar && (
+              <SummaryBar
+                sellingPrice={canadaPnl.priceCad}
+                totalCost={canadaPnl.totalCostCad}
+                profit={canadaPnl.profitCad}
+                marginPercent={canadaPnl.marginPercent}
+                tacosPercent={marketingPercentLocal}
+                onSellingPriceChange={(val) => updateProduct(product.id, 'caSellingPrice', val)}
+                costEstimateNote={canadaPnl.fees.peakEstimate}
+                currency="CA$"
+                profitNote={fmtUsd(canadaPnl.profitUsd)}
+              />
+            )}
+          </>
         )}
       </>
       )}

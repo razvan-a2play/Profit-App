@@ -16,6 +16,9 @@ import { LayoutGrid } from 'lucide-react';
 import { FeeScheduleSelect, useFeeSchedule } from '@/lib/fee-schedule';
 import { awdFeeRates, awdStorageCost, AWD_LOCATION_LABEL, AWD_TIER_LABEL, type AwdLocation, type AwdRateTier } from '@platform/calc';
 import { awdSetupOf } from '@/lib/awd-setup';
+import { MarketplaceSwitch, useMarketplace } from '@/lib/marketplace';
+import { cadPerUsdOf, caFreightPerCbmOf } from '@/lib/canada-pnl';
+import { caScheduleFor, caStorageRatePerCbm } from '@platform/calc';
 
 import type { Product, AdditionalCost, SavedVersion } from '@/types/product';
 import { useToast } from "@platform/ui";
@@ -35,6 +38,10 @@ const Index: React.FC = () => {
   // Amazon's AWD fees for the chosen year, where AWD receives the stock and
   // at the seller's rate tier (set below, applied to every product).
   const { schedule: feeSchedule } = useFeeSchedule();
+  // Amazon US or Amazon.ca. TikTok Shop and Shopify are US channels, so they
+  // are off while the page shows Amazon.ca.
+  const { marketplace } = useMarketplace();
+  const isCanada = marketplace === 'CA';
   
   
   const [products, setProducts] = useState<Product[]>([
@@ -256,6 +263,8 @@ const Index: React.FC = () => {
         amazonAWDStorageFee: seed?.amazonAWDStorageFee || 0.48,
         awdLocation: seed?.awdLocation,
         awdRateTier: seed?.awdRateTier,
+        cadPerUsd: seed?.cadPerUsd,
+        caFreightPerCbm: seed?.caFreightPerCbm,
         amazonFBAAVGFee: seed?.amazonFBAAVGFee || 1.185,
         hazmatStorageFeeNonPeak: seed?.hazmatStorageFeeNonPeak || 0.99,
         hazmatStorageFeePeak: seed?.hazmatStorageFeePeak || 3.63,
@@ -378,6 +387,7 @@ const Index: React.FC = () => {
       "marketingAdsPercentage","marketingAdsDollar","fulfillmentMethod","storageMonths","estimatedReturnsPercentage",
       "cbmCost","shippingToAWD","awdCaseReceiveCost","awdTransportationCost",
       "amazonFBAStorageFeeNonPeak","amazonFBAStorageFeePeak","amazonAWDStorageFee","amazonFBAAVGFee",
+      "caSellingPrice","caFulfillment","cadPerUsd","caFreightPerCbm",
     ];
 
     const rows = products.map(p => ({
@@ -419,6 +429,10 @@ const Index: React.FC = () => {
       amazonFBAStorageFeePeak: p.amazonFBAStorageFeePeak,
       amazonAWDStorageFee: p.amazonAWDStorageFee,
       amazonFBAAVGFee: p.amazonFBAAVGFee,
+      caSellingPrice: p.caSellingPrice,
+      caFulfillment: p.caFulfillment ?? 'ca-fba',
+      cadPerUsd: cadPerUsdOf(p),
+      caFreightPerCbm: caFreightPerCbmOf(p),
     }));
 
     const escapeVal = (val: any) => {
@@ -453,6 +467,7 @@ const Index: React.FC = () => {
       <div className="max-w-7xl mx-auto">
         {/* Top bar with dashboard link + user menu */}
         <div className="flex flex-wrap justify-end items-center gap-3 mb-2">
+          <MarketplaceSwitch />
           <FeeScheduleSelect />
           <Link href="/dashboard">
             <Button variant="outline" size="sm">
@@ -509,12 +524,14 @@ const Index: React.FC = () => {
                     className="shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-200"
                   >
                     <Package className="w-4 h-4 mr-2" />
-                    Amazon FBA Analysis
+                    {isCanada ? 'Amazon.ca FBA Analysis' : 'Amazon FBA Analysis'}
                     {showAmazonFBA ? <ChevronUp className="w-4 h-4 ml-2" /> : <ChevronDown className="w-4 h-4 ml-2" />}
                   </Button>
                   <Button
                     onClick={() => setShowAmazonMCF(!showAmazonMCF)}
-                    variant={showAmazonMCF ? "success" : "outline"}
+                    disabled={isCanada}
+                    title={isCanada ? "US channel: switch to Amazon US to use it" : undefined}
+                    variant={showAmazonMCF && !isCanada ? "success" : "outline"}
                     className="shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-200"
                   >
                     <TrendingUp className="w-4 h-4 mr-2" />
@@ -523,7 +540,9 @@ const Index: React.FC = () => {
                   </Button>
                   <Button
                     onClick={() => setShowShopify(!showShopify)}
-                    variant={showShopify ? "info" : "outline"}
+                    disabled={isCanada}
+                    title={isCanada ? "US channel: switch to Amazon US to use it" : undefined}
+                    variant={showShopify && !isCanada ? "info" : "outline"}
                     className="shadow-md hover:shadow-lg transform hover:-translate-y-0.5 transition-all duration-200"
                   >
                     <Store className="w-4 h-4 mr-2" />
@@ -720,6 +739,54 @@ const Index: React.FC = () => {
                 </div>
               </div>
               
+              {/* Amazon.ca */}
+              <div className="mt-6 pt-6 border-t border-border/50">
+                <p className="text-sm font-medium text-primary mb-4">Amazon.ca</p>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div>
+                    <Label htmlFor="cad-per-usd">CA$ per US$1</Label>
+                    <Input
+                      id="cad-per-usd"
+                      type="number"
+                      value={cadPerUsdOf(products[0])}
+                      onChange={(e) => setGlobalFee('cadPerUsd', parseFloat(e.target.value) || undefined)}
+                      step="0.0001"
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Converts factory cost and freight (paid in US$) to CA$, and Canadian profit back to US$.
+                    </p>
+                  </div>
+                  <div>
+                    <Label htmlFor="ca-freight">Freight to Amazon.ca per CBM (US$)</Label>
+                    <Input
+                      id="ca-freight"
+                      type="number"
+                      value={caFreightPerCbmOf(products[0])}
+                      onChange={(e) => setGlobalFee('caFreightPerCbm', e.target.value === '' ? undefined : parseFloat(e.target.value) || 0)}
+                      step="0.01"
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      For products stocked in Canada. Remote Fulfillment products use the US freight and storage.
+                    </p>
+                  </div>
+                  <div>
+                    <Label>Amazon.ca storage per m³ a month (Amazon)</Label>
+                    <Input
+                      type="number"
+                      value={Math.round(caStorageRatePerCbm(caScheduleFor(feeSchedule), 'standard') * 100) / 100}
+                      readOnly
+                      className="bg-muted"
+                      title="Standard size: CA$40 January–September, CA$77 October–December, weighted (40 × 9 + 77 × 3) ÷ 12. Oversize: CA$28 / CA$49."
+                    />
+                    <p className="mt-1 text-xs text-muted-foreground">
+                      Standard size, CA$40 off-peak / CA$77 Oct–Dec; oversize CA$
+                      {(Math.round(caStorageRatePerCbm(caScheduleFor(feeSchedule), 'oversize') * 100) / 100).toFixed(2)}.
+                      Set by Amazon.
+                    </p>
+                  </div>
+                </div>
+              </div>
+
               {/* Hazmat Storage Fees Section */}
               <div className="mt-6 pt-6 border-t border-border/50">
                 <p className="text-sm font-medium text-primary mb-4">Hazmat Storage Fees (Dangerous Goods)</p>
@@ -873,11 +940,12 @@ const Index: React.FC = () => {
                 onCreateNewCalculation={clearProduct}
                 canRemove={products.length > 1}
                 showAmazonFBA={showAmazonFBA}
-                showTikTokShop={showAmazonMCF}
+                showTikTokShop={showAmazonMCF && !isCanada}
 
-                showShopify={showShopify}
+                showShopify={showShopify && !isCanada}
                 calculatorMode={calculatorMode}
-                showSummaryBar={showAmazonFBA !== showAmazonMCF}
+                showSummaryBar={showAmazonFBA !== (showAmazonMCF && !isCanada)}
+                marketplace={marketplace}
               />
             </div>
           ))}
