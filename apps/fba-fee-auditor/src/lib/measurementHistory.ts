@@ -50,15 +50,18 @@ const near = (a: number | null, b: number | null) => {
   return Math.abs(a - b) <= EPS;
 };
 
-/** Did Amazon's measured values change between two snapshots? */
+/**
+ * Did Amazon's MEASUREMENT change between two snapshots? Dimensions, weight
+ * and tier only: the fee moves on its own every 15 Oct and 15 Jan (peak, new
+ * rates), and counting that flagged every SKU as "re-measured" twice a year.
+ */
 function amazonChanged(prev: Partial<SnapshotRow>, next: SnapshotRow): boolean {
   return !(
     near(prev.amazon_longest_in ?? null, next.amazon_longest_in) &&
     near(prev.amazon_median_in ?? null, next.amazon_median_in) &&
     near(prev.amazon_shortest_in ?? null, next.amazon_shortest_in) &&
     near(prev.amazon_weight_lb ?? null, next.amazon_weight_lb) &&
-    (prev.amazon_size_tier ?? null) === next.amazon_size_tier &&
-    near(prev.amazon_fee ?? null, next.amazon_fee)
+    (prev.amazon_size_tier ?? null) === next.amazon_size_tier
   );
 }
 
@@ -77,9 +80,13 @@ export async function recordSnapshots(
   const { data: existing, error: readErr } = await client
     .from(TABLE)
     .select(
-      "sku,amazon_longest_in,amazon_median_in,amazon_shortest_in,amazon_weight_lb,amazon_size_tier,amazon_fee,captured_at",
+      "sku,report_id,amazon_longest_in,amazon_median_in,amazon_shortest_in,amazon_weight_lb,amazon_size_tier,amazon_fee,captured_at",
     )
-    .order("captured_at", { ascending: false });
+    .order("captured_at", { ascending: false })
+    // Without a range Supabase stops at 1,000 rows, newest first - and the
+    // SKUs past that lost their baseline. The latest per SKU is what's needed;
+    // a year of weekly reports per SKU comfortably fits.
+    .range(0, 9999);
 
   if (readErr) {
     // Most likely the table doesn't exist yet.
@@ -118,10 +125,12 @@ export async function recordSnapshots(
       status: f.status,
     };
 
-    // Record an observation every run (so each week accumulates data points to
-    // average). Still flag SKUs whose Amazon measurement changed vs last time.
-    toInsert.push(next);
+    // One observation per Amazon REPORT, not per run: re-auditing the same
+    // report (it's reused for hours) used to log it again and again, so weekly
+    // averages counted button presses rather than Amazon's measurements.
     const prev = latestBySku.get(f.sku.trim().toLowerCase());
+    if (prev && reportId && prev.report_id === reportId) continue;
+    toInsert.push(next);
     if (prev && amazonChanged(prev, next)) changedSkus.push(f.sku);
   }
 

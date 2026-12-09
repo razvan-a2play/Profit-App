@@ -2,6 +2,7 @@
 // the GET_FBA_ESTIMATED_FBA_FEES report lifecycle: request → poll → fetch the
 // parsed per-SKU rows (Amazon's measured dims, weight, size tier, charged fee).
 
+import { fixCp1252 } from "@/lib/cp1252";
 import type { AmazonMeasuredRow } from "@platform/calc";
 import { getSellerCentralConfig } from "./env";
 
@@ -66,13 +67,33 @@ interface ReportListItem {
  * report makes "Run live audit" work instantly and avoids FATAL throttling.
  */
 export async function findLatestDoneReportId(): Promise<string | null> {
+  return (await findLatestDoneReport())?.reportId ?? null;
+}
+
+/** The newest finished fee report, with when Amazon produced it. */
+export async function findLatestDoneReport(): Promise<{ reportId: string; createdTime: string | null } | null> {
   const list = (await scaFetch(`/reports/?report_type=fba_fees`)) as ReportListItem[];
   const done = (Array.isArray(list) ? list : []).filter((r) => r.processingStatus === "DONE");
   if (done.length === 0) return null;
-  // Newest first by created/data time; fall back to list order (Amazon returns
+  // Newest first by creation time; fall back to list order (Amazon returns
   // newest first) when timestamps are absent.
-  done.sort((a, b) => (b.createdTime ?? b.dataEndTime ?? "").localeCompare(a.createdTime ?? a.dataEndTime ?? ""));
-  return done[0].reportId;
+  done.sort((a, b) => (b.createdTime ?? "").localeCompare(a.createdTime ?? ""));
+  return { reportId: done[0].reportId, createdTime: done[0].createdTime ?? null };
+}
+
+/**
+ * When Amazon produced a report. Its fee figures are as of then (give or take
+ * Amazon's 72-hour refresh), so this - not the day the audit runs - decides
+ * which rates it is audited against. The single-report endpoint doesn't carry
+ * it; the list does. Null if the report has dropped off the list.
+ */
+export async function reportCreatedTime(reportId: string): Promise<string | null> {
+  try {
+    const list = (await scaFetch(`/reports/?report_type=fba_fees`)) as ReportListItem[];
+    return (Array.isArray(list) ? list : []).find((r) => r.reportId === reportId)?.createdTime ?? null;
+  } catch {
+    return null;
+  }
 }
 
 export interface ReportStatus {
@@ -116,7 +137,8 @@ export async function fetchFeesRows(reportId: string): Promise<FeesRowsResult> {
     const row: AmazonMeasuredRow = {
       sku,
       asin: r.asin || undefined,
-      productName: r.product_name || undefined,
+      fnsku: r.fnsku || undefined,
+      productName: fixCp1252(r.product_name) || undefined,
       yourPrice: r.your_price ?? null,
       longestSide: r.longest_side ?? null,
       medianSide: r.median_side ?? null,

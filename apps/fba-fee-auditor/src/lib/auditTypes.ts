@@ -42,6 +42,21 @@ export type AuditResponse =
       feeReport?: { cached: boolean; fetchedAt?: string; note?: string };
       /** The published rate card this run audited against, if one is stored. */
       rateCard?: { source: string; savedAt: string; rows: number; sippRows?: number } | null;
+      /** The dated Amazon schedule the audit compared against, and the season. */
+      feeSchedule?: {
+        id: string;
+        label: string;
+        effectiveFrom: string;
+        peakSeason: boolean;
+        /** True when the peak rates are estimated (Amazon has not published them yet). */
+        peakEstimated: boolean;
+        /** When Amazon produced the fee report - the date the rates were chosen for. */
+        reportCreatedAt?: string;
+        /** The other side of a rate change, when the report is within 3 days of one. */
+        alsoChecked?: { label: string; peakSeason: boolean } | null;
+        /** Where units sold came from; null when findings are per-unit only. */
+        unitsBasis?: "planning_t90" | null;
+      };
     }
   | { state: "pending"; reportId: string; status?: string }
   | { state: "error"; message: string };

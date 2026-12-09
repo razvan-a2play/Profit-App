@@ -8,4 +8,5 @@ export * from "./inventory";
 export * from "./periods";
 export * from "./scorecard";
 export * from "./segments";
+export * from "./mixAdjusted";
 export * from "./targetCover";

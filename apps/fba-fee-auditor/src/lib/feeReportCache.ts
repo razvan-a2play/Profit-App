@@ -20,6 +20,8 @@ const FILE = path.join(DATA_DIR, "fee-report.json");
 export interface CachedFeeReport {
   reportId: string;
   fetchedAt: string;
+  /** When Amazon produced the report - the date its fees are as of. Older caches lack it. */
+  reportCreatedAt?: string | null;
   rows: AmazonMeasuredRow[];
 }
 
@@ -33,7 +35,7 @@ export function getCachedFeeReport(): CachedFeeReport | null {
   }
 }
 
-export function storeFeeReport(reportId: string, rows: AmazonMeasuredRow[]) {
+export function storeFeeReport(reportId: string, rows: AmazonMeasuredRow[], reportCreatedAt: string | null = null) {
   // Never overwrite a good cache with an empty result — an empty report is
   // exactly the case where the fallback needs to still be there.
   if (!rows || rows.length === 0) return;
@@ -42,6 +44,7 @@ export function storeFeeReport(reportId: string, rows: AmazonMeasuredRow[]) {
     const payload: CachedFeeReport = {
       reportId,
       fetchedAt: new Date().toISOString(),
+      reportCreatedAt,
       rows,
     };
     fs.writeFileSync(FILE, JSON.stringify(payload), "utf8");

@@ -8,6 +8,7 @@ export * from "./awdFees";
 export * from "./canadaFees";
 export * from "./packagingSavings";
 export * from "./feeAudit";
+export * from "./auditPricing";
 export * from "./referralFeeCalculations";
 export * from "./shippingCalculations";
 export * from "./storageCalculations";

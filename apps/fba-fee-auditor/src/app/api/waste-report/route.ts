@@ -23,9 +23,10 @@ import {
   type ReturnsMap,
   type RefundsMap,
 } from "@/lib/returnsStrategy";
-import { findLatestDoneReportId, fetchFeesRows } from "@/lib/amazonReport";
-import { fetchRealMeasurements } from "@/lib/productLibrary";
-import { auditCatalog, type AuditFinding } from "@platform/calc";
+import { findLatestDoneReport, fetchFeesRows } from "@/lib/amazonReport";
+import { fetchRealMeasurements, fetchActiveSkus, fetchHazmatFlags } from "@/lib/productLibrary";
+import { getSippCertified, getSippReportedSkus, sippStatusOf } from "@/lib/sippCertification";
+import { auditFeeReport, type AuditFinding } from "@platform/calc";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 300;
@@ -39,9 +40,13 @@ export const maxDuration = 300;
 export async function GET() {
   // Fetch everything in parallel. Each fetch is wrapped so one failure doesn't
   // fail the whole report; caller sees the source as "not ready".
-  const feesReportPromise = findLatestDoneReportId()
-    .then((id) => (id ? fetchFeesRows(id) : { ready: false, rows: [] as { sku: string; yourPrice: number | null }[] }))
-    .catch(() => ({ ready: false, rows: [] as { sku: string; yourPrice: number | null }[] }));
+  const feesReportPromise = findLatestDoneReport()
+    .then(async (rep) =>
+      rep
+        ? { ...(await fetchFeesRows(rep.reportId)), createdTime: rep.createdTime }
+        : { ready: false, rows: [], createdTime: null },
+    )
+    .catch(() => ({ ready: false, rows: [], createdTime: null }));
 
   const [stranded, unfulfillable, buckets, aged, planning, returns, refunds, feesRows, realMeasurements] =
     await Promise.all([
@@ -88,10 +93,29 @@ export async function GET() {
 
   // Fee-audit findings — run the audit engine on live data if we have both
   // fees + real measurements. Otherwise leave empty.
+  // The same audit as the Fee Audit tab: rates from the report's own date,
+  // scoped to the Product Library, SIPP from Amazon's report. It once ran on a
+  // stale built-in table with none of that, and reported overcharges the Fee
+  // Audit didn't.
   let feeFindings: AuditFinding[] = [];
   if (feesRows.ready && feesRows.rows.length > 0 && realMeasurements.measurements.length > 0) {
     try {
-      const result = auditCatalog(feesRows.rows, realMeasurements.measurements);
+      const [active, hazmat] = await Promise.all([fetchActiveSkus(), fetchHazmatFlags()]);
+      const inLibrary = (sku: string) => active.has(sku.trim().toLowerCase());
+      const certified = getSippCertified();
+      const reported = getSippReportedSkus();
+      const measurements = realMeasurements.measurements.filter((m) => inLibrary(m.sku));
+      for (const m of measurements) {
+        const key = m.sku.trim().toLowerCase();
+        m.hazmat = hazmat.flags[key] ?? false;
+        m.sippCertified = sippStatusOf(key, certified, reported);
+      }
+      const result = auditFeeReport(
+        feesRows.rows.filter((r) => inLibrary(r.sku)),
+        measurements,
+        new Date(feesRows.createdTime ?? Date.now()),
+        { detectHazmatMischarge: hazmat.available },
+      );
       feeFindings = result.findings;
     } catch {
       // audit engine failure is non-fatal for the waste report

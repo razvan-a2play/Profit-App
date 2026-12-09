@@ -7,6 +7,7 @@ import {
   looksLikeAuthWall,
   rateForPrice,
   resolveSippDiscounts,
+  forEngine,
 } from "./rateCard";
 
 // Shaped like Amazon's published US fulfilment table: tier as a section
@@ -648,5 +649,24 @@ Dimensional weight is used for calculating fees since dimension determines the p
 
   it("marks packaging rows as sized by dimensional weight", () => {
     expect(r.nonSippPackaging.every((x) => x.weightBasis === "Dimensional weight")).toBe(true);
+  });
+});
+
+describe("forEngine", () => {
+  it("hands the engine the peak price bands under the names it reads", () => {
+    // Untranslated, every $9.99 SKU was audited against the $10-$50 peak rate.
+    const row = forEngine({
+      tier: "large standard",
+      weightRange: "4+ to 8 oz",
+      nonPeak: 3.95,
+      peak: 4.21,
+      lowPrice: 3.13,
+      peakLow: 3.39,
+      peakHigh: 4.47,
+      weightBasis: "Greater of unit or dimensional weight",
+      hazmat: false,
+    });
+    expect(row.peakLowPrice).toBe(3.39);
+    expect(row.peakHighPrice).toBe(4.47);
   });
 });

@@ -41,6 +41,14 @@ export interface SkuAssessment {
   awdUnits: number | null;
   daysOfSupply: number | null;
   sellThrough: number | null;
+  /**
+   * Amazon's own word, from the planning report: charging the low-inventory-
+   * level fee on this SKU this week. A fact, not an inference from cover -
+   * cover under 28 days only says the fee is possible.
+   */
+  lowInventoryFeeThisWeek: boolean | null;
+  /** Amazon has exempted this SKU from the low-inventory-level fee. */
+  lowInventoryFeeExempt: boolean | null;
 
   /** MEASURED: Amazon's storage bill for this ASIN this month. */
   fbaStorage: number;
@@ -93,6 +101,13 @@ const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
  * Build the assessment. Everything is derived here rather than in the
  * component, so the same numbers can be exported or tested without a browser.
  */
+/**
+ * Bump whenever the judgement logic or the headlines change. Callers fold it
+ * into their cache keys: a settled month is cached for good, so without this
+ * an improved rule would never reach any month already looked at.
+ */
+export const SUPPLY_CHAIN_LOGIC_VERSION = 4;
+
 export function assessSupplyChain(i: Inputs): SupplyChainReport {
   const planByAsin = new Map<string, PlanningRow>();
   const planBySku = new Map<string, PlanningRow>();
@@ -152,6 +167,8 @@ export function assessSupplyChain(i: Inputs): SupplyChainReport {
       awdUnits: awd ? awdUnits : null,
       daysOfSupply: plan?.days_of_supply ?? null,
       sellThrough: plan?.sell_through ?? null,
+      lowInventoryFeeThisWeek: plan?.lil_exempt ? false : plan?.lil_fee_this_week ?? null,
+      lowInventoryFeeExempt: plan?.lil_exempt ?? null,
       fbaStorage: round(fbaStorage),
       awdStorageAllocated: round(awdStorageAllocated),
       awdHandlingAllocated: round(awdHandlingAllocated),
@@ -232,8 +249,19 @@ function judge(s: SkuAssessment, hasSalesData: boolean): SkuAssessment {
   } else if (s.daysOfSupply != null && s.daysOfSupply < THIN_COVER_DAYS && sells) {
     verdict = "stockout_risk";
     reasons.push(
-      `Only ${Math.round(s.daysOfSupply)} days of cover — under ${THIN_COVER_DAYS}, which is where Amazon's low-inventory-level fee starts.`,
+      s.lowInventoryFeeExempt
+        ? `Only ${Math.round(s.daysOfSupply)} days of cover. Amazon has it exempt from the low-inventory-level fee this week, so the risk is running out, not the fee.`
+        : `Only ${Math.round(s.daysOfSupply)} days of cover — under ${THIN_COVER_DAYS}, which is where Amazon's low-inventory-level fee starts.`,
     );
+  }
+
+  // Amazon says it is charging the low-inventory-level fee on this SKU now.
+  // That outranks a cover-based guess either way: it is being paid.
+  if (s.lowInventoryFeeThisWeek === true) {
+    reasons.unshift(
+      "Amazon is charging the low-inventory-level fee on this SKU this week — every unit shipped pays it until FBA cover is back above 28 days.",
+    );
+    if (verdict === "healthy") verdict = "stockout_risk";
   }
 
   // Independent of cover: the cost of holding it may simply be too high a share
@@ -281,18 +309,60 @@ function headline(rows: SkuAssessment[], i: Inputs): string[] {
     );
   }
   if (thin.length) {
+    // Exempt SKUs are short of stock but not paying the fee; saying they are
+    // "exposed to the fee" contradicts what Amazon itself reports.
+    const exposed = thin.filter((r) => !r.lowInventoryFeeExempt);
+    const exempt = thin.filter((r) => r.lowInventoryFeeExempt);
+    const list = (xs: SkuAssessment[]) => xs.slice(0, 5).map((r) => r.sku).join(", ");
     out.push(
-      `${thin.length} SKU${thin.length === 1 ? "" : "s"} ${thin.length === 1 ? "is" : "are"} under ${THIN_COVER_DAYS} days of cover and exposed to the low-inventory-level fee: ${thin
-        .slice(0, 4)
-        .map((r) => r.sku)
-        .join(", ")}.`,
+      `${thin.length} SKU${thin.length === 1 ? "" : "s"} ${thin.length === 1 ? "is" : "are"} under ${THIN_COVER_DAYS} days of cover` +
+        (exposed.length ? ` — exposed to the low-inventory-level fee: ${list(exposed)}` : "") +
+        (exempt.length ? `${exposed.length ? ";" : " —"} exempt from it this week but running short: ${list(exempt)}` : "") +
+        ".",
     );
   }
+  const paying = rows.filter((r) => r.lowInventoryFeeThisWeek === true);
+  if (paying.length) {
+    out.push(
+      `Amazon is charging the low-inventory-level fee on ${paying.length} SKU${paying.length === 1 ? "" : "s"} this week: ${paying
+        .slice(0, 5)
+        .map((r) => r.sku)
+        .join(", ")}. It stops once FBA cover is back above 28 days.`,
+    );
+  }
+
+  // Inbound defect fees are billed per shipment for prep or labelling problems
+  // Amazon found on arrival - avoidable, and easy to miss inside the bill.
+  const defects = (i.billed?.charges ?? []).filter((c) => c.fee_type === "FBAInboundDefectFee");
+  if (defects.length) {
+    const total = sum(defects.map((c) => c.amount));
+    const refs = [...new Set(defects.map((c) => c.reference).filter(Boolean))];
+    out.push(
+      `Amazon charged $${total.toFixed(2)} in inbound defect fees${refs.length ? ` on ${refs.slice(0, 3).join(", ")}` : ""} — ` +
+        "charged for labelling, prep or carton problems found on arrival. Check those shipments' Send to Amazon issues.",
+    );
+  }
+
   if (i.utilizationWeeks != null) {
+    // Three bands, not two: 18 weeks is 70% of the way to the surcharge, and
+    // calling that "comfortable" hid a ratio that had tripled since August.
     out.push(
       i.utilizationWeeks > 26
         ? `Storage utilisation is ${i.utilizationWeeks} weeks, past the 26-week line where Amazon adds the utilisation surcharge.`
-        : `Storage utilisation is ${i.utilizationWeeks} weeks, comfortably inside the 26-week surcharge threshold.`,
+        : i.utilizationWeeks >= 18
+          ? `Storage utilisation is ${i.utilizationWeeks} weeks — approaching the 26-week line where Amazon adds the utilisation surcharge. Watch it as Q4 stock lands.`
+          : `Storage utilisation is ${i.utilizationWeeks} weeks, inside the 26-week surcharge threshold.`,
+    );
+  }
+
+  // October to December storage is billed at Amazon's Q4 rate, about three
+  // times the rest of the year ($2.40 vs $0.78 per cubic foot, standard size,
+  // in 2026). More SKUs cross the "costly to hold" line in those months
+  // because of the rate, not because anything about them changed.
+  const m = Number(i.month.slice(5, 7));
+  if (m >= 10 && m <= 12 && rows.some((r) => r.verdict === "storage_heavy")) {
+    out.push(
+      "October–December storage is billed at Amazon's Q4 rate, roughly 3× the rest of the year, so more SKUs show as costly to hold this quarter. Stock that can wait for January costs a third as much to keep.",
     );
   }
   return out;

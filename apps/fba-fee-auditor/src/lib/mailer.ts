@@ -23,7 +23,18 @@ export interface SendResult {
   messageId?: string;
 }
 
-export async function sendMail(to: string, subject: string, html: string): Promise<SendResult> {
+export interface MailAttachment {
+  filename: string;
+  content: string;
+  contentType?: string;
+}
+
+export async function sendMail(
+  to: string,
+  subject: string,
+  html: string,
+  attachments: MailAttachment[] = [],
+): Promise<SendResult> {
   const cfg = config();
   if (!cfg) {
     console.warn("[mailer] GMAIL_USER / GMAIL_APP_PASSWORD not set — email not sent.");
@@ -40,6 +51,7 @@ export async function sendMail(to: string, subject: string, html: string): Promi
     to,
     subject,
     html,
+    ...(attachments.length ? { attachments } : {}),
   });
 
   return { sent: true, messageId: info.messageId };

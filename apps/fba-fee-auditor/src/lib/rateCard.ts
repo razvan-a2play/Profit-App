@@ -922,6 +922,24 @@ export function resolveSippDiscounts(
  * Returns null when no card has been entered, so callers fall back to the
  * built-in table rather than silently auditing against nothing.
  */
+/**
+ * The card stores the peak price bands as `peakLow` / `peakHigh`; the fee
+ * engine reads `peakLowPrice` / `peakHighPrice` (the names its own dated
+ * schedules use). Passed across untranslated, the engine never saw them and
+ * fell back to the $10-$50 peak rate for every SKU - so a $9.99 item was
+ * audited against $4.21 instead of $3.39 throughout the holiday peak.
+ */
+export function forEngine(r: RateCardRow): RateCardRow & {
+  peakLowPrice?: number | null;
+  peakHighPrice?: number | null;
+} {
+  return {
+    ...r,
+    ...(r.peakLow != null ? { peakLowPrice: r.peakLow } : {}),
+    ...(r.peakHigh != null ? { peakHighPrice: r.peakHigh } : {}),
+  };
+}
+
 export function rateCardOverride(): {
   regular: RateCardRow[];
   hazmat: RateCardRow[];
@@ -937,8 +955,8 @@ export function rateCardOverride(): {
   if (!c || c.rows.length === 0) return null;
   const resolved = resolveSippDiscounts(c.sipp ?? [], c.rows);
   return {
-    regular: c.rows.filter((r) => !r.hazmat),
-    hazmat: c.rows.filter((r) => r.hazmat),
+    regular: c.rows.filter((r) => !r.hazmat).map(forEngine),
+    hazmat: c.rows.filter((r) => r.hazmat).map(forEngine),
     sipp: resolved.discounts,
     nonSippPackaging: c.nonSippPackaging ?? [],
     sippUnresolved: resolved.unresolved,

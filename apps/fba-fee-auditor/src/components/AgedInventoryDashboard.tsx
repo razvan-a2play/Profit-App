@@ -1,9 +1,15 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { Card, CardContent, Button, Badge, Input, cn } from "@platform/ui";
 import { Loader2, RefreshCw, AlertTriangle, Clock } from "lucide-react";
 import type { AgedSku, AgedTotals } from "@/lib/agedInventory";
+import { AgedFeeForecast } from "@/components/AgedFeeForecast";
+import { simulateAged } from "@/lib/agedSimulation";
+import { nextChargeDate } from "@/lib/agedReport";
+
+const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const md = (iso: string) => `${MON[Number(iso.slice(5, 7)) - 1]} ${Number(iso.slice(8, 10))}`;
 
 const usd = (n: number) =>
   new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" }).format(n);
@@ -27,23 +33,26 @@ interface Payload {
 }
 
 /** Bucket columns, oldest first — the direction the money runs. */
-const COLS: { key: keyof AgedSku; label: string; rate: number | null }[] = [
-  { key: "age365Plus", label: "365+", rate: 6.9 },
-  { key: "age331_365", label: "331-365", rate: 4.3 },
-  { key: "age271_330", label: "271-330", rate: 1.4 },
-  { key: "age181_270", label: "181-270", rate: 0.5 },
+const COLS: { key: keyof AgedSku; label: string; rate: string | null }[] = [
+  { key: "age365Plus", label: "365+", rate: "$6.90-7.90" },
+  { key: "age331_365", label: "331-365", rate: "$5.90" },
+  { key: "age271_330", label: "271-330", rate: "$5.45-5.70" },
+  { key: "age181_270", label: "181-270", rate: "$0.50-1.50" },
   { key: "age91_180", label: "91-180", rate: null },
   { key: "age0_90", label: "0-90", rate: null },
 ];
-// Rates above are $ per CUBIC FOOT per month, not per unit.
+// Amazon's published rates, $ per CUBIC FOOT per month, not per unit. Each
+// bucket spans several monthly steps; the big jump is at 271 days.
 
-type Filter = "all" | "paying" | "crossing" | "risk";
+type Filter = "action" | "all" | "paying" | "crossing" | "risk";
 
 export function AgedInventoryDashboard() {
   const [data, setData] = useState<Payload | null>(null);
   const [busy, setBusy] = useState(false);
-  const [filter, setFilter] = useState<Filter>("paying");
+  const [filter, setFilter] = useState<Filter>("action");
   const [q, setQ] = useState("");
+  /** SKU whose fee forecast is open. */
+  const [open, setOpen] = useState<string | null>(null);
 
   async function load() {
     setBusy(true);
@@ -61,7 +70,9 @@ export function AgedInventoryDashboard() {
   const rows = useMemo(() => {
     const all = data?.rows ?? [];
     const byFilter =
-      filter === "paying"
+      filter === "action"
+        ? all.filter((r) => r.action?.urgent)
+        : filter === "paying"
         ? all.filter((r) => r.chargedUnits > 0)
         : filter === "crossing"
           ? all.filter((r) => r.crossingUnits > 0)
@@ -79,6 +90,27 @@ export function AgedInventoryDashboard() {
   }, [data, filter, q]);
 
   const t = data?.totals;
+
+  // The same forecast as each SKU's "Fee forecast", added up for the one charge
+  // after Amazon's. Deliberately no longer horizon: sales and new stock change.
+  const outlook = useMemo(() => {
+    const first = nextChargeDate(new Date()).toISOString().slice(0, 10);
+    let after = 0;
+    let afterDate = "";
+    for (const r of data?.rows ?? []) {
+      if (r.chargedUnits <= 0 && r.agingUnits <= 0) continue;
+      const sim = simulateAged(r, first);
+      after += sim.months[1]?.charge ?? 0;
+      if (sim.months[1]) afterDate = sim.months[1].date;
+    }
+    const y = Number(first.slice(0, 4));
+    const m = Number(first.slice(5, 7));
+    return {
+      first,
+      afterDate: afterDate || new Date(Date.UTC(y, m, 15)).toISOString().slice(0, 10),
+      after,
+    };
+  }, [data]);
 
   if (!data && busy) {
     return (
@@ -127,27 +159,19 @@ export function AgedInventoryDashboard() {
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <Card className={t.monthlyLtsf > 0 ? "border-destructive/40" : undefined}>
               <CardContent className="p-4">
-                <div className="text-xs uppercase text-muted-foreground">Next charge</div>
-                <div className="text-2xl font-semibold tabular-nums">
-                  {usd(t.monthlyLtsf)}
-                  <span className="text-sm font-normal text-muted-foreground">/mo</span>
-                </div>
+                <div className="text-xs uppercase text-muted-foreground">Charge on {md(outlook.first)}</div>
+                <div className="text-2xl font-semibold tabular-nums">{usd(t.monthlyLtsf)}</div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  Amazon&apos;s estimate on {num(t.chargedUnits)} units — {num(t.activeUnits)}{" "}
-                  already aged plus {num(t.crossingUnits)} crossing before then
+                  Amazon&apos;s figure. {num(t.chargedUnits)} units will be over 180 days old on {md(outlook.first)}.
                 </div>
               </CardContent>
             </Card>
-            <Card className={t.projectedMonthlyLtsf > 0 ? "border-warning/50" : undefined}>
+            <Card className={outlook.after > t.monthlyLtsf ? "border-warning/50" : undefined}>
               <CardContent className="p-4">
-                <div className="text-xs uppercase text-muted-foreground">Next in line</div>
-                <div className="text-2xl font-semibold tabular-nums">
-                  {usd(t.projectedMonthlyLtsf)}
-                  <span className="text-sm font-normal text-muted-foreground">/mo</span>
-                </div>
+                <div className="text-xs uppercase text-muted-foreground">Charge on {md(outlook.afterDate)} (forecast)</div>
+                <div className="text-2xl font-semibold tabular-nums">{usd(outlook.after)}</div>
                 <div className="mt-1 text-xs text-muted-foreground">
-                  {num(t.riskUnits)} units aged 91–180 at their own volume, if none sell
-                  before day 181
+                  If sales stay at today&apos;s pace: older units cost more each month, and more units turn 181.
                 </div>
               </CardContent>
             </Card>
@@ -167,6 +191,9 @@ export function AgedInventoryDashboard() {
                 <div className="text-xs uppercase text-muted-foreground">On hand</div>
                 <div className="text-2xl font-semibold tabular-nums">{num(t.totalUnits)}</div>
                 <div className="mt-1 text-xs text-muted-foreground">
+                  {t.needAction > 0 && (
+                    <strong className="text-destructive">{num(t.needAction)} need action · </strong>
+                  )}
                   {num(t.skus)} SKUs ·{" "}
                   {t.totalUnits > 0
                     ? ((t.activeUnits / t.totalUnits) * 100).toFixed(1)
@@ -212,7 +239,7 @@ export function AgedInventoryDashboard() {
                     <span key={c.label}>
                       <strong className="text-foreground">{c.label}</strong>{" "}
                       {num(t[c.key as keyof AgedTotals] as number)}
-                      {c.rate != null && ` · $${c.rate.toFixed(2)}/cu ft/mo`}
+                      {c.rate != null && ` · ${c.rate}/cu ft/mo`}
                     </span>
                   ))}
               </div>
@@ -224,6 +251,7 @@ export function AgedInventoryDashboard() {
       <div className="flex flex-wrap items-center gap-2">
         {(
           [
+            ["action", "Needs action"],
             ["paying", "Being charged"],
             ["crossing", "Crossing next"],
             ["risk", "At risk (91-180)"],
@@ -288,13 +316,27 @@ export function AgedInventoryDashboard() {
           </thead>
           <tbody>
             {rows.map((r) => (
-              <tr key={r.sku} className="border-t border-border align-top">
+              <Fragment key={r.sku}>
+              <tr className="border-t border-border align-top">
                 <td className="p-2">
                   <div className="font-mono text-xs">{r.sku}</div>
                   {r.productName && (
                     <div className="max-w-[22rem] truncate text-[11px] text-muted-foreground">
                       {r.productName}
                     </div>
+                  )}
+                  {r.action && !r.action.urgent && (
+                    <div className="mt-1 max-w-[22rem] text-[11px] leading-snug text-success">
+                      {r.action.text}
+                    </div>
+                  )}
+                  {(r.chargedUnits > 0 || r.agingUnits > 0) && (
+                    <button
+                      onClick={() => setOpen(open === r.sku ? null : r.sku)}
+                      className="mt-1 text-[11px] font-medium text-primary hover:underline"
+                    >
+                      {open === r.sku ? "▾ Hide fee forecast" : "▸ Fee forecast"}
+                    </button>
                   )}
                 </td>
                 {COLS.map((c) => {
@@ -342,7 +384,18 @@ export function AgedInventoryDashboard() {
                 </td>
                 <td className="p-2 text-right tabular-nums">
                   {r.monthlyLtsf > 0 ? (
-                    <span className="font-medium text-destructive">{usd(r.monthlyLtsf)}/mo</span>
+                    <>
+                      <span className="font-medium text-destructive">{usd(r.monthlyLtsf)}/mo</span>
+                      {r.steps.length > 0 && (
+                        <div className="mt-0.5 space-y-0 text-[10px] text-muted-foreground">
+                          {r.steps.map((st) => (
+                            <div key={st.tier} className={st.tier === "241-270" ? "text-warning" : undefined}>
+                              {st.tier}d: {num(st.units)} · {usd(st.cost)}
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   ) : r.projectedMonthlyLtsf != null && r.projectedMonthlyLtsf > 0 ? (
                     <span className="text-warning">{usd(r.projectedMonthlyLtsf)}/mo soon</span>
                   ) : (
@@ -369,11 +422,21 @@ export function AgedInventoryDashboard() {
                   )}
                 </td>
               </tr>
+              {open === r.sku && (
+                <tr>
+                  <td colSpan={COLS.length + 7} className="px-2 pb-3">
+                    <AgedFeeForecast r={r} />
+                  </td>
+                </tr>
+              )}
+              </Fragment>
             ))}
             {rows.length === 0 && (
               <tr>
                 <td colSpan={COLS.length + 7} className="p-8 text-center text-sm text-muted-foreground">
-                  {filter === "paying"
+                  {filter === "action"
+                    ? "Nothing needs doing: no listing problems, nothing about to age or step up."
+                    : filter === "paying"
                     ? "Amazon is charging no surcharge at the next charge date."
                     : filter === "crossing"
                       ? "Nothing is due to tip into a charged tier next time."
@@ -390,7 +453,8 @@ export function AgedInventoryDashboard() {
         <div className="space-y-0.5">
           <p>
             The aged-inventory surcharge is priced <strong>per cubic foot</strong>, not per unit —{" "}
-            <strong>$0.50</strong> at 181 days rising to <strong>$6.90</strong> past a year. On
+            <strong>$0.50</strong> at 181 days, <strong>$1.50</strong> at 241, then{" "}
+            <strong>$5.45</strong> at 271 (the big jump) and up to <strong>$7.90</strong> past 455 days. On
             small items that is cents per unit, which is why <em>Surcharge now</em> is Amazon&apos;s
             own per-SKU estimate from the report rather than a rate applied to unit counts.
           </p>
@@ -401,9 +465,11 @@ export function AgedInventoryDashboard() {
             and 90-day rates — longer than about 30 days and they will be charged before they sell.
           </p>
           <p className="text-muted-foreground">
-            <em>Next in line</em> is the only projection here: 91&ndash;180 units × their cubic feet ×
-            the $0.50 entry rate, for the months after next. SKUs where Amazon reports no volume are
-            left out of it rather than guessed at.
+            <em>Next in line</em> counts only the 91&ndash;180 units that won&apos;t sell before day 181,
+            selling oldest first at the faster of the 30- and 90-day rates, × their cubic feet × the
+            $0.50 entry rate. <em>Step-up next month</em> is the same idea one step up: what is still
+            unsold after a month of sales moves to the next rate. SKUs where Amazon reports no volume are
+            left out rather than guessed at.
           </p>
           <p className="text-muted-foreground">
             Buckets come from the FBA Inventory Planning report — the Aged Inventory report has been

@@ -140,3 +140,84 @@ describe("assessSupplyChain", () => {
     expect(r.headlines.join(" ")).toMatch(/26-week surcharge threshold/);
   });
 });
+
+describe("checks taken from Amazon's own reports", () => {
+  const base = {
+    month: "2026-11",
+    storageRows: [],
+    awdStock: [],
+    billed: null,
+    asinBySku: { BTBM001: "B0FJY54BQZ" },
+    priceBySku: { BTBM001: 7.99 },
+    utilizationWeeks: 6.2,
+  };
+
+  it("reports the low-inventory-level fee as paid when Amazon says so", () => {
+    const r = assessSupplyChain({
+      ...base,
+      planning: [
+        {
+          sku: "BTBM001",
+          asin: "B0FJY54BQZ",
+          sell_through: 4,
+          days_of_supply: 40,
+          item_volume_cuft: 0.04,
+          units_shipped_t90: 4500,
+          lil_fee_this_week: true,
+          lil_exempt: false,
+        },
+      ],
+    });
+    const s = r.skus.find((x) => x.sku === "BTBM001")!;
+    // 40 days of cover alone would read as healthy; Amazon says it is charging.
+    expect(s.verdict).toBe("stockout_risk");
+    expect(s.reasons[0]).toMatch(/charging the low-inventory-level fee/);
+    expect(r.headlines.join(" ")).toMatch(/low-inventory-level fee on 1 SKU this week: BTBM001/);
+  });
+
+  it("treats an exempt SKU as not paying, whatever the flag says", () => {
+    const r = assessSupplyChain({
+      ...base,
+      planning: [
+        {
+          sku: "BTBM001",
+          asin: "B0FJY54BQZ",
+          sell_through: 4,
+          days_of_supply: 40,
+          item_volume_cuft: 0.04,
+          units_shipped_t90: 4500,
+          lil_fee_this_week: true,
+          lil_exempt: true,
+        },
+      ],
+    });
+    expect(r.skus.find((x) => x.sku === "BTBM001")!.lowInventoryFeeThisWeek).toBe(false);
+  });
+
+  it("names the shipments that drew inbound defect fees", () => {
+    const r = assessSupplyChain({
+      ...base,
+      planning: [],
+      billed: {
+        ready: true,
+        pages: 1,
+        total: 336,
+        by_group: { fba_inbound: 336 },
+        by_type: [],
+        unrecognised_fee_types: [],
+        charges: [
+          {
+            fee_type: "FBAInboundDefectFee",
+            description: "FBAInboundDefectFee",
+            group: "fba_inbound",
+            amount: 336,
+            currency: "USD",
+            reference: "FBA19ABCDEF",
+            posted_date: null,
+          },
+        ],
+      },
+    });
+    expect(r.headlines.join(" ")).toMatch(/\$336\.00 in inbound defect fees on FBA19ABCDEF/);
+  });
+});

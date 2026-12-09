@@ -17,7 +17,7 @@ export type WasteCategory =
 // The aged-inventory surcharge is priced per CUBIC FOOT, so it cannot be
 // derived from unit counts. Amazon publishes its own per-SKU estimate in the
 // planning report; that is what both this and the Aged Inventory page use.
-import { AIS_ENTRY_RATE_PER_CUFT } from "./agedInventory";
+import { AIS_ENTRY_RATE_PER_CUFT, unsoldBeforeAgeing } from "./agedInventory";
 
 /** Estimated monthly storage fee per unit for oversize-agnostic average. */
 const MONTHLY_STORAGE_PER_UNIT = 0.03; // rough $ / unit / month for small std
@@ -241,6 +241,9 @@ interface AgedLite {
   /** Amazon's own estimate of next month's surcharge for this SKU. */
   aisMonthly: number;
   itemVolumeCuFt: number | null;
+  /** Sales pace, to leave out what sells before it ages. 0 when unknown. */
+  unitsShippedT30?: number;
+  unitsShippedT90?: number;
 }
 
 export function buildLtsfActions(rows: AgedLite[]): WasteAction[] {
@@ -268,9 +271,12 @@ export function buildLtsfActions(rows: AgedLite[]): WasteAction[] {
       });
     }
     // Risk bucket: units aged 91-180. Will hit LTSF at 181 days.
-    if (r.age91_180 > 0 && r.itemVolumeCuFt) {
+    // Only what will not sell before it ages (oldest sells first): a fast
+    // seller's 91-180 bucket never gets charged.
+    const aging = unsoldBeforeAgeing(activeUnits, r.age91_180, Math.max((r.unitsShippedT30 ?? 0) / 30, (r.unitsShippedT90 ?? 0) / 90));
+    if (aging > 0 && r.itemVolumeCuFt) {
       // Priced on volume at the entry tier, the way Amazon charges it.
-      const projectedMonthly = r.age91_180 * r.itemVolumeCuFt * AIS_ENTRY_RATE_PER_CUFT;
+      const projectedMonthly = aging * r.itemVolumeCuFt * AIS_ENTRY_RATE_PER_CUFT;
       out.push({
         sku: r.sku,
         category: "ltsf_risk",
@@ -281,7 +287,7 @@ export function buildLtsfActions(rows: AgedLite[]): WasteAction[] {
         monthlyBleedUsd: 0,
         annualImpactUsd: projectedMonthly * 12,
         href: riskMeta.href,
-        detail: `${r.age91_180} units aged 91–180 days at $${price.toFixed(2)}. The surcharge starts at 181 days.`,
+        detail: `${aging} of ${r.age91_180} units aged 91–180 days won't sell before day 181, at $${price.toFixed(2)}. The surcharge starts at 181 days.`,
       });
     }
   }

@@ -242,3 +242,55 @@ export async function fetchAsinIndex(): Promise<Record<string, string>> {
   }
   return index;
 }
+
+export interface CartonSpec {
+  sku: string;
+  /** Cubic feet of one master carton. */
+  cartonCuft: number;
+  unitsPerCarton: number;
+  /** Cubic feet per unit as AWD stores it: carton volume shared over its units. */
+  cuftPerUnit: number;
+}
+
+/**
+ * Master-carton volume per unit, from the Library's master_carton specs.
+ *
+ * AWD stores and bills whole cartons by the cubic foot, so the storage a unit
+ * costs there is its share of the carton - not its own box, which leaves out
+ * the carton's air and padding and understates the bill.
+ */
+export async function fetchCartonSpecs(): Promise<Record<string, CartonSpec>> {
+  const cfg = getProductLibraryConfig();
+  if (!cfg) return {};
+  const client = createClient(cfg.url, cfg.key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+  });
+  const { data, error } = await client
+    .from("packaging_specs")
+    .select("length_cm,width_cm,height_cm,units_per_carton,version_number,status,products!inner(sku)")
+    .eq("spec_type", "master_carton");
+  if (error) throw new Error(`Product Library carton read failed: ${error.message}`);
+
+  const CM3_PER_CUFT = 28316.8466;
+  const best = new Map<string, { row: Record<string, unknown>; approved: boolean; version: number }>();
+  for (const row of (data ?? []) as unknown as Array<Record<string, unknown> & { products: { sku: string | null } | null }>) {
+    const sku = row.products?.sku?.trim();
+    if (!sku) continue;
+    const approved = row.status === "approved";
+    const version = Number(row.version_number ?? 0);
+    const prev = best.get(sku);
+    if (!prev || (approved && !prev.approved) || (approved === prev.approved && version > prev.version)) {
+      best.set(sku, { row, approved, version });
+    }
+  }
+
+  const out: Record<string, CartonSpec> = {};
+  for (const [sku, { row }] of best) {
+    const l = num(row.length_cm), w = num(row.width_cm), h = num(row.height_cm);
+    const units = num(row.units_per_carton);
+    if (l == null || w == null || h == null || units == null || units <= 0) continue;
+    const cartonCuft = (l * w * h) / CM3_PER_CUFT;
+    out[sku.toLowerCase()] = { sku, cartonCuft, unitsPerCarton: units, cuftPerUnit: cartonCuft / units };
+  }
+  return out;
+}

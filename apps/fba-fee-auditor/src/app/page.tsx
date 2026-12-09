@@ -1,8 +1,8 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { cn } from "@platform/ui";
-import { PackageSearch, Boxes, Bell, RotateCcw, DollarSign, Receipt, Hourglass, BookOpen, Warehouse, Network } from "lucide-react";
+import { PackageSearch, Boxes, Bell, RotateCcw, DollarSign, Receipt, Hourglass, BookOpen, Warehouse, Network, CalendarClock, Ruler } from "lucide-react";
 import Link from "next/link";
 import { AuditDashboard } from "@/components/AuditDashboard";
 import { InventoryIssuesDashboard } from "@/components/InventoryIssuesDashboard";
@@ -13,11 +13,18 @@ import { AgedInventoryDashboard } from "@/components/AgedInventoryDashboard";
 import { GuideDashboard } from "@/components/GuideDashboard";
 import { StorageCostsDashboard } from "@/components/StorageCostsDashboard";
 import { SupplyChainDashboard } from "@/components/SupplyChainDashboard";
+import { AwdAgeingDashboard } from "@/components/AwdAgeingDashboard";
 
-type View = "waste" | "audit" | "inventory" | "aged" | "returns" | "storage" | "supply" | "sourcing" | "guide";
+type View = "waste" | "audit" | "inventory" | "aged" | "returns" | "storage" | "supply" | "awd-ageing" | "sourcing" | "guide";
+const VIEWS: View[] = ["waste", "audit", "inventory", "aged", "returns", "storage", "supply", "awd-ageing", "sourcing", "guide"];
 
 export default function Page() {
   const [view, setView] = useState<View>("waste");
+  // ?view=aged (from the monthly email) opens that tab.
+  useEffect(() => {
+    const v = new URLSearchParams(window.location.search).get("view");
+    if (v && VIEWS.includes(v as View)) setView(v as View);
+  }, []);
 
   return (
     <main className="min-h-screen bg-background">
@@ -32,6 +39,7 @@ export default function Page() {
               { key: "returns", label: "Returns Strategy", icon: RotateCcw },
               { key: "storage", label: "Storage Costs", icon: Warehouse },
               { key: "supply", label: "Supply Chain", icon: Network },
+              { key: "awd-ageing", label: "AWD Ageing", icon: CalendarClock },
               { key: "sourcing", label: "Sourcing Cost", icon: Receipt },
             ] as const
           ).map((t) => (
@@ -64,6 +72,13 @@ export default function Page() {
             <BookOpen className="h-4 w-4" />
             How to use
           </button>
+          <Link
+            href="/measurement-checks"
+            className="inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted"
+          >
+            <Ruler className="h-4 w-4" />
+            Re-measure checks
+          </Link>
           <Link
             href="/settings/notifications"
             className="inline-flex items-center gap-2 rounded-md px-3 py-1.5 text-sm text-muted-foreground transition-colors hover:bg-muted"
@@ -142,11 +157,11 @@ export default function Page() {
               <div>
                 <h1 className="text-2xl font-semibold tracking-tight">Aged Inventory</h1>
                 <p className="text-sm text-muted-foreground">
-                  Amazon&apos;s aged-inventory surcharge starts at 181 days and climbs to{" "}
-                  <code className="rounded bg-muted px-1">$6.90</code> per cubic foot per month past
-                  a year — cents per unit on small items. What matters is rarely this month&apos;s
-                  bill; it is what the 91&ndash;180 bucket turns into if nothing sells before it
-                  ages over.
+                  Amazon&apos;s aged-inventory surcharge starts at 181 days, rises each month, and
+                  jumps about 3.6x at 271 days (<code className="rounded bg-muted px-1">$1.50</code> to{" "}
+                  <code className="rounded bg-muted px-1">$5.45</code> per cubic foot per month). Start
+                  with <strong>Needs action</strong>: what won&apos;t sell before it ages or steps up, and
+                  listings that stopped selling.
                 </p>
               </div>
             </div>
@@ -193,6 +208,25 @@ export default function Page() {
             </div>
           </header>
           <StorageCostsDashboard />
+        </div>
+      )}
+      {view === "awd-ageing" && (
+        <div className="mx-auto max-w-6xl px-6 py-10">
+          <header className="mb-8">
+            <div className="flex items-center gap-3">
+              <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-primary text-primary-foreground">
+                <CalendarClock className="h-6 w-6" />
+              </div>
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight">AWD Ageing</h1>
+                <p className="text-sm text-muted-foreground">
+                  From 1 March 2027 Amazon charges AWD stock older than 365 days 2.5× the standard storage rate. This
+                  shows which stock will be over the line, what it will cost each month, and what to move first.
+                </p>
+              </div>
+            </div>
+          </header>
+          <AwdAgeingDashboard />
         </div>
       )}
       {view === "supply" && (

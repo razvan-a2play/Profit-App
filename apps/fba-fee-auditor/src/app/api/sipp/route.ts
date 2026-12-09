@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getManualSippTicks, getSippCertified, setSippCertified } from "@/lib/sippCertification";
-import { getSippPortfolio, isCertified } from "@/lib/sippPortfolio";
+import { getManualSippTicks, getSippCertified, getSippReportedSkus, setSippCertified } from "@/lib/sippCertification";
 
 export const dynamic = "force-dynamic";
 
@@ -14,10 +13,9 @@ export async function GET() {
 }
 
 function certificationState() {
-  const report = getSippPortfolio();
-  const fromReport = report
-    ? Object.entries(report.bySku).filter(([, s]) => isCertified(s)).map(([k]) => k)
-    : [];
+  // `fromReport`: every SKU the report lists, certified or not. Its status
+  // there is the record, so the tick is locked either way.
+  const fromReport = [...getSippReportedSkus()];
   return { skus: [...getSippCertified()], fromReport, manual: [...getManualSippTicks()] };
 }
 

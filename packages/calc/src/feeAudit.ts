@@ -18,6 +18,7 @@ const KG_PER_LB = 0.453592;
 export interface AmazonMeasuredRow {
   sku: string;
   asin?: string;
+  fnsku?: string;
   productName?: string;
   yourPrice?: number | null;
   longestSide?: number | null;
@@ -138,6 +139,17 @@ export interface AuditOptions {
    * mis-classification. Omitted, behaviour is unchanged.
    */
   feeTable?: FeeTableOverride;
+  /**
+   * Compare against the holiday PEAK rates instead of the non-peak ones.
+   *
+   * Amazon's fee report states the fee in force today. From 15 Oct to 14 Jan
+   * that is the peak rate, so auditing it against non-peak rates reports the
+   * whole peak surcharge as an overcharge - on every SKU, every season. It
+   * did: SPBATH0007 showed $0.27/unit "overcharged" that was entirely the
+   * peak rate, and BTBM002's real $0.06 gap showed as $0.27.
+   * Callers set this from the date; see isPeakSeason.
+   */
+  peakSeason?: boolean;
 }
 
 const DEFAULTS: Required<Omit<AuditOptions, "feeTable">> = {
@@ -146,6 +158,7 @@ const DEFAULTS: Required<Omit<AuditOptions, "feeTable">> = {
   feeToleranceUsd: 0.1,
   fuelSurchargeRate: 0.035,
   detectHazmatMischarge: false,
+  peakSeason: false,
 };
 
 /** Collapse Amazon's many tier spellings ("Large standard-size", "Small
@@ -153,12 +166,38 @@ const DEFAULTS: Required<Omit<AuditOptions, "feeTable">> = {
  *  into a single comparable rank. Larger number = bigger/heavier tier. */
 export function tierRank(raw?: string | null): number {
   if (!raw) return -1;
-  const t = raw.toLowerCase();
-  if (t.includes("extra")) return 4;
-  if (t.includes("large") && t.includes("bulky")) return 3;
-  if (t.includes("small") && t.includes("bulky")) return 2;
-  if (t.includes("large") && t.includes("standard")) return 1;
-  if (t.includes("small") && t.includes("standard")) return 0;
+  // "UsLargeStandardSize", "Large standard-size", "large standard" -> "large standard"
+  const t = raw
+    .replace(/([a-z])([A-Z])/g, "$1 $2")
+    .toLowerCase()
+    .replace(/[-_]/g, " ")
+    .replace(/\bus\b|\bsize\b/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  // Smallest to largest. 2027 splits the bulky and oversize ranges into many
+  // more tiers (medium bulky, extra-large bulky, four oversize tiers, two
+  // special oversize); knowing only the 2026 names, this used to rank a 2027
+  // "Medium bulky" as unknown and "Extra-large bulky" as the top tier, which
+  // either hides a tier inflation or invents one. Most specific names first,
+  // since "extra-large bulky" also contains "large bulky".
+  const order: Array<[RegExp, number]> = [
+    [/special oversize heavy/, 11],
+    [/special oversize/, 10],
+    [/long oversize/, 9],
+    [/large oversize/, 8],
+    [/medium oversize/, 7],
+    [/small oversize/, 6],
+    [/extra ?large bulky/, 5],
+    // 2026's single extra-large tier ("Extra-large 0 to 50 lb") sits where
+    // 2027's oversize range starts.
+    [/extra ?large/, 6],
+    [/large bulky/, 4],
+    [/medium bulky/, 3],
+    [/small bulky/, 2],
+    [/large standard/, 1],
+    [/small standard/, 0],
+  ];
+  for (const [re, rank] of order) if (re.test(t)) return rank;
   return -1;
 }
 
@@ -301,14 +340,23 @@ export function auditSku(
   // high-confidence Dangerous Goods mis-classification.
   // SIPP comes off AFTER the fuel surcharge, as a flat per-unit amount - that
   // order reproduces Amazon's charge to the cent where the other doesn't.
-  const surcharged = (r: { feeNonPeak: number; sipp?: { amount: number } }) =>
-    r.feeNonPeak * (1 + o.fuelSurchargeRate) + (r.sipp?.amount ?? 0);
+  // The base fee for the season the fee report was produced in. Every
+  // comparison below goes through this, so peak and non-peak can't be mixed.
+  const seasonal = (r: { feeNonPeak: number; feePeak: number }) =>
+    o.peakSeason ? r.feePeak : r.feeNonPeak;
+  const surcharged = (r: { feeNonPeak: number; feePeak: number; sipp?: { amount: number } }) =>
+    seasonal(r) * (1 + o.fuelSurchargeRate) + (r.sipp?.amount ?? 0);
 
   let regularAtAmazonMeasure: number | null = null;
   // Amazon's measurement at the full rate, and as if certified. Used to tell a
   // missing SIPP discount (certified, billed full rate) from an unmarked one
   // (not marked, billed exactly the discounted rate).
   let fullAtAmazonMeasure: number | null = null;
+  // What Amazon's own measurement bills on: the greater of unit weight and
+  // dimensional weight. Unit weight alone can point the wrong way - a box that
+  // is lighter but bulkier still lands in a heavier band.
+  let amazonBillableLb: number | null = null;
+  let amazonDimLb: number | null = null;
   let sippRateAtAmazonMeasure: number | null = null;
   if (amazonSides && amazon.itemPackageWeight != null && amazon.itemPackageWeight > 0) {
     const at = (certified: boolean | undefined) =>
@@ -323,8 +371,10 @@ export function auditSku(
         certified,
       );
     const atAmazon = at(real.sippCertified);
+    amazonBillableLb = atAmazon.billableWeight;
+    amazonDimLb = atAmazon.dimWeight;
     regularAtAmazonMeasure = surcharged(atAmazon);
-    fullAtAmazonMeasure = atAmazon.feeNonPeak * (1 + o.fuelSurchargeRate);
+    fullAtAmazonMeasure = seasonal(atAmazon) * (1 + o.fuelSurchargeRate);
     const asIfCertified = at(true);
     if (asIfCertified.sipp?.status === "discount") sippRateAtAmazonMeasure = surcharged(asIfCertified);
   }
@@ -348,7 +398,7 @@ export function auditSku(
   // yet billed the 1.5-1.75 lb rate, which is what your 1.70 lb box gives - so
   // requiring a match on Amazon's figure alone would miss a listing that is
   // plainly billed as SIPP.
-  const ourFull = (isHazmat ? correctHazmat : correctRegular).feeNonPeak * (1 + o.fuelSurchargeRate);
+  const ourFull = seasonal(isHazmat ? correctHazmat : correctRegular) * (1 + o.fuelSurchargeRate);
   const ourAsIfCertified = calculateFBATierAndFee(
     real.lengthCm, real.widthCm, real.heightCm, real.weightKg, amazon.yourPrice ?? 0, isHazmat,
     o.feeTable, true,
@@ -396,8 +446,9 @@ export function auditSku(
   if (sippUnmarked) {
     notes.push(
       `Amazon bills this exactly as a SIPP-certified unit - $${(unmarkedMatch![0]! - unmarkedMatch![1]!).toFixed(2)}/unit ` +
-        `off the published rate - but it isn't marked certified here. Confirm the listing's SIPP ` +
-        `status in Seller Central and tick it, so the audit checks the discount keeps being applied.`,
+        `off the published rate - but Amazon's SIPP report doesn't list it as certified. A lower fee ` +
+        `isn't proof of certification: check the listing's SIPP status in Seller Central, and upload ` +
+        `a newer SIPP report if it was enrolled since the last one.`,
     );
   }
 
@@ -431,13 +482,11 @@ export function auditSku(
     );
   }
 
-  if (amazonUsedRegularSchedule && amazonFee != null && feeDelta > o.feeToleranceUsd) {
-    notes.push(
-      `Amazon charged the standard rate for the box it measured ` +
-        `(${round(amazon.itemPackageWeight ?? 0, 2)} lb). The gap is a weight/size ` +
-        `difference against your box, not a fee-schedule problem.`,
-    );
-  }
+  // (A note saying "Amazon charged the standard rate for the box it measured"
+  // used to go here. It fired on exactly the condition the measurement-variance
+  // note below covers, and quoted unit weight, which is the wrong figure when
+  // Amazon bills on dimensional weight - SPBATH0029 is lighter than our box and
+  // still lands a band higher. The note below says it once, correctly.)
 
   // --- Classify --------------------------------------------------------------
   // An overcharge requires PHYSICAL evidence that Amazon over-measured — a
@@ -464,8 +513,10 @@ export function auditSku(
         `discount - $${sippDiscount.toFixed(2)}/unit. Check the listing is still certified in Seller Central; ` +
         `if it is, the discount is owed.`,
     );
-  } else if (classificationInflated || tierInflated || (physicalInflation && overFee)) {
-    // Backed by physical or classification evidence → a genuine, disputable overcharge.
+  } else if (classificationInflated || (physicalInflation && overFee)) {
+    // Backed by physical or classification evidence AND a higher fee → a genuine,
+    // disputable overcharge. A bigger tier on its own is not one: if Amazon
+    // isn't charging more there is nothing to recover (it lands below as "ok").
     status = "overcharge";
     if (classificationInflated) confidence = "high"; // wrong fee schedule = costly + clear
     else if (tierInflated && (dimInflated || weightInflated)) confidence = "high";
@@ -477,7 +528,11 @@ export function auditSku(
     status = "ok";
     confidence = "medium";
     notes.push(
-      "Amazon measured this larger than your box, but it didn't change the fulfilment fee — no overcharge.",
+      feeDelta > 0.005
+        ? `Amazon measured this larger than your box, and it costs $${feeDelta.toFixed(2)}/unit — ` +
+            `a real band crossing, but under the $${o.feeToleranceUsd.toFixed(2)} dispute threshold. ` +
+            `Worth fixing at the next re-measure rather than a case on its own.`
+        : "Amazon measured this larger than your box, but it didn't change the fulfilment fee — no overcharge.",
     );
   } else if (overFee && amazonUsedRegularSchedule) {
     // Amazon billed its OWN measurement at the standard rate, yet that costs
@@ -492,7 +547,20 @@ export function auditSku(
     confidence = weightInflated || dimInflated ? "medium" : "low";
 
     const parts: string[] = [];
-    if (Math.abs(weightGap) > 0.005) {
+    // When Amazon is billing on dimensional weight, unit weight is beside the
+    // point - and can even be lighter than yours - so lead with what it bills on.
+    const ourBillable = correct.billableWeight;
+    const dimDriven =
+      amazonBillableLb != null && amazonDimLb != null &&
+      amazonDimLb >= (amazon.itemPackageWeight ?? 0) &&
+      amazonBillableLb - ourBillable > 0.005;
+    if (dimDriven) {
+      parts.push(
+        `billable weight ${round(amazonBillableLb!, 2)} lb against your ${round(ourBillable, 2)} lb — ` +
+          `set by dimensional weight, i.e. Amazon's larger envelope, not by how heavy it is`,
+      );
+    }
+    if (!dimDriven && Math.abs(weightGap) > 0.005) {
       parts.push(
         `weight ${round(amazon.itemPackageWeight ?? 0, 2)} lb against your ` +
           `${round(realWeightLb, 2)} lb`,
@@ -648,6 +716,15 @@ export function auditCatalog(
     findings.push(auditSku(amazonBySku.get(key), realBySku.get(key), opts));
   }
 
+  return rankAndSummarize(findings);
+}
+
+/**
+ * Rank findings and total them. Separate from auditCatalog so a caller that
+ * merges findings from more than one pricing (see auditPricing) totals them
+ * the same way.
+ */
+export function rankAndSummarize(findings: AuditFinding[]): AuditResult {
   // Rank: overcharges by recoverable $ (total, then per-unit) first; then the
   // rest by per-unit fee delta. Stable, deterministic ordering.
   const rankStatus = (s: AuditStatus) =>
@@ -674,4 +751,21 @@ export function auditCatalog(
   };
 
   return { findings, summary };
+}
+
+
+/**
+ * Is a date inside Amazon's holiday peak fulfilment window?
+ *
+ * Amazon has run peak from 15 October to 14 January for 2024, 2025 and 2026
+ * (Seller Central's Revenue Calculator states "October 15, 2026, to
+ * January 14, 2027"). If Amazon moves it, this is the one place to change.
+ */
+export function isPeakSeason(date: Date = new Date()): boolean {
+  const m = date.getUTCMonth() + 1; // 1-12
+  const d = date.getUTCDate();
+  if (m === 10) return d >= 15;
+  if (m === 11 || m === 12) return true;
+  if (m === 1) return d <= 14;
+  return false;
 }

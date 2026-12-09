@@ -1,5 +1,16 @@
 import { NextResponse } from "next/server";
-import { FBA_FEES, HAZMAT_FBA_FEES } from "@platform/calc";
+import { FBA_FEES, HAZMAT_FBA_FEES, scheduleInEffect } from "@platform/calc";
+
+/**
+ * Diff a pasted card against Amazon's dated schedule in force on the day it was
+ * saved, $10-$50 column to $10-$50 column. It used to be diffed against the old
+ * built-in table, whose "non-peak" figures are the under-$10 rate - so every
+ * row "differed" by about $0.82 and the panel cried wolf.
+ */
+function diffAgainstSchedule(rows: Parameters<typeof diffRateCard>[0], savedAt: string) {
+  const t = scheduleInEffect(new Date(savedAt)).table;
+  return t ? diffRateCard(rows, t.regular, t.hazmat) : diffRateCard(rows, FBA_FEES, HAZMAT_FBA_FEES);
+}
 import {
   parseRateCard,
   diffRateCard,
@@ -96,7 +107,8 @@ export async function GET() {
   }
   return NextResponse.json({
     stored: card,
-    diff: diffRateCard(card.rows, FBA_FEES, HAZMAT_FBA_FEES),
+    diff: diffAgainstSchedule(card.rows, card.savedAt),
+    comparedWith: scheduleInEffect(new Date(card.savedAt)).label,
     builtInRowCount: FBA_FEES.length + HAZMAT_FBA_FEES.length,
     canReparse: reparseSource(card) !== null,
     reparseVia: reparseSource(card),
@@ -259,7 +271,7 @@ export async function POST(req: Request) {
     ...(source === "pasted" && raw.length <= MAX_RAW_BYTES ? { raw } : {}),
   };
 
-  const diff = diffRateCard(card.rows, FBA_FEES, HAZMAT_FBA_FEES);
+  const diff = diffAgainstSchedule(card.rows, card.savedAt);
   if (!body.previewOnly) storeRateCard(card);
 
   return NextResponse.json({

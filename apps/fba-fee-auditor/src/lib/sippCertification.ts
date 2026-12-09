@@ -31,14 +31,39 @@ interface Stored {
  * downloaded - Amazon says new enrolments can take 48 hours to appear in it.
  */
 export function getSippCertified(): Set<string> {
-  const out = getManualSippTicks();
   const report = getSippPortfolio();
+  const out = new Set<string>();
+  for (const sku of getManualSippTicks()) {
+    // The report is the record: a tick never overrides a SKU it lists. A
+    // decertified SKU ticked by hand would otherwise be "owed" a discount
+    // Amazon has stopped granting.
+    if (!report?.bySku[sku]) out.add(sku);
+  }
   if (report) {
     for (const [sku, status] of Object.entries(report.bySku)) {
       if (isCertified(status)) out.add(sku);
     }
   }
   return out;
+}
+
+/** SKUs Amazon's SIPP report lists at all (lowercased) - their status can't be changed by hand. */
+export function getSippReportedSkus(): Set<string> {
+  return new Set(Object.keys(getSippPortfolio()?.bySku ?? {}));
+}
+
+/**
+ * SIPP status for the fee engine: true (certified), false (Amazon's report
+ * lists it as not certified), or undefined - unknown, so the audit applies
+ * neither the discount nor the bulky packaging fee rather than guessing.
+ * A SKU the report doesn't list is unknown unless ticked by hand, which is
+ * for a listing enrolled after the report was downloaded.
+ */
+export function sippStatusOf(sku: string, certified = getSippCertified(), reported = getSippReportedSkus()): boolean | undefined {
+  const key = sku.trim().toLowerCase();
+  if (certified.has(key)) return true;
+  if (reported.has(key)) return false;
+  return undefined;
 }
 
 /** SKUs ticked by hand in the auditor (lowercased). */

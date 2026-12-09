@@ -106,7 +106,7 @@ export function RateCardPanel({ onChanged }: { onChanged?: () => void }) {
           );
         } else {
           toast.success(
-            `${label}: ${j.card.rows.length} rows. ${d.differing} differ from the built-in table` +
+            `${label}: ${j.card.rows.length} rows. ${d.differing} differ from Amazon's dated schedule` +
               (d.maxDelta > 0 ? ` (largest ${money(d.maxDelta)})` : "") +
               (d.newRows > 0 ? `, ${d.newRows} new` : "") + ".",
           );
@@ -291,8 +291,8 @@ export function RateCardPanel({ onChanged }: { onChanged?: () => void }) {
           <div className="space-y-2">
             <div className="text-sm font-medium">
               {changed.length === 0
-                ? "Built-in table matches the published card."
-                : `${changed.length} rate${changed.length === 1 ? "" : "s"} differ from the built-in table`}
+                ? "Amazon's dated schedule matches the published card."
+                : `${changed.length} rate${changed.length === 1 ? "" : "s"} differ from Amazon's dated schedule`}
             </div>
             {changed.length > 0 && (
               <div className="max-h-72 overflow-auto rounded-md border">
@@ -301,7 +301,7 @@ export function RateCardPanel({ onChanged }: { onChanged?: () => void }) {
                     <tr className="text-left">
                       <th className="p-2">Tier</th>
                       <th className="p-2">Weight</th>
-                      <th className="p-2 text-right">Built-in</th>
+                      <th className="p-2 text-right">Schedule</th>
                       <th className="p-2 text-right">Published</th>
                       <th className="p-2 text-right">Gap</th>
                     </tr>

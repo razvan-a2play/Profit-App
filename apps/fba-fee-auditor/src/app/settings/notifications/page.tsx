@@ -1,5 +1,6 @@
 import { Bell } from "lucide-react";
 import { NotificationSettings } from "@/components/NotificationSettings";
+import { MeasurementAlerts } from "@/components/MeasurementAlerts";
 
 export default function NotificationSettingsPage() {
   return (
@@ -12,11 +13,12 @@ export default function NotificationSettingsPage() {
           <div>
             <h1 className="text-2xl font-semibold tracking-tight">Notifications</h1>
             <p className="text-sm text-muted-foreground">
-              Get emailed when a SKU crosses a threshold. Fires once per day per rule.
+              Get emailed when Amazon re-measures a product, or when a SKU crosses a threshold.
             </p>
           </div>
         </div>
       </header>
+      <MeasurementAlerts />
       <NotificationSettings />
     </main>
   );

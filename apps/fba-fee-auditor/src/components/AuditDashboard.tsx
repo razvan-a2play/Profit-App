@@ -33,6 +33,8 @@ import type { AuditFinding, AuditResult } from "@platform/calc";
 import type { AuditResponse, ConfigStatus, HistoryInfo } from "@/lib/auditTypes";
 import { SkuHistoryDialog } from "./SkuHistoryDialog";
 import { RateCardPanel } from "./RateCardPanel";
+import { FeeChangePanel } from "./FeeChangePanel";
+import { ChargedFeesPanel } from "./ChargedFeesPanel";
 import { SippReportPanel } from "./SippReportPanel";
 
 const money = (n: number | null | undefined, ccy = "USD") =>
@@ -61,6 +63,8 @@ const CONFIDENCE_META: Record<AuditFinding["confidence"], string> = {
 
 export function AuditDashboard() {
   const [config, setConfig] = useState<ConfigStatus | null>(null);
+  /** The config request itself failed - the server, not the setup. */
+  const [configUnreachable, setConfigUnreachable] = useState(false);
   const [result, setResult] = useState<AuditResult | null>(null);
   const [source, setSource] = useState<"demo" | "live" | null>(null);
   const [skipped, setSkipped] = useState<string[]>([]);
@@ -76,6 +80,7 @@ export function AuditDashboard() {
     { cached: boolean; fetchedAt?: string; note?: string } | null
   >(null);
   const [history, setHistory] = useState<HistoryInfo | null>(null);
+  const [feeSchedule, setFeeSchedule] = useState<FeeScheduleInfo | null>(null);
   const [historySku, setHistorySku] = useState<string | null>(null);
   const pollRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -94,10 +99,25 @@ export function AuditDashboard() {
   }, []);
 
   useEffect(() => {
-    fetch("/api/audit")
-      .then((r) => r.json())
-      .then(setConfig)
-      .catch(() => setConfig({ sellerCentral: false, productLibrary: false }));
+    // A failed request is not a missing setup: right after a restart the server
+    // may still be compiling. Retry a few times before saying it's unreachable.
+    const loadConfig = async () => {
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          const r = await fetch("/api/audit");
+          if (r.ok) {
+            setConfig((await r.json()) as ConfigStatus);
+            setConfigUnreachable(false);
+            return;
+          }
+        } catch {
+          /* retry */
+        }
+        await new Promise((res) => setTimeout(res, 1500 * (attempt + 1)));
+      }
+      setConfigUnreachable(true);
+    };
+    void loadConfig();
     loadSipp();
     return () => {
       if (pollRef.current) clearTimeout(pollRef.current);
@@ -119,10 +139,15 @@ export function AuditDashboard() {
       if (data.feeReport?.cached && data.feeReport.note) {
         toast.warning(data.feeReport.note);
       }
+      setFeeSchedule(data.feeSchedule ?? null);
       const n = data.result.summary.overcharges;
+      const s = data.result.summary;
       toast[n > 0 ? "warning" : "success"](
         n > 0
-          ? `${n} overcharged SKU${n === 1 ? "" : "s"} — ${money(data.result.summary.recoverableTotal)} recoverable`
+          ? `${n} overcharged SKU${n === 1 ? "" : "s"} — ` +
+              (s.recoverableTotal > 0
+                ? `${money(s.recoverableTotal)} a year at current sales`
+                : `${money(s.recoverablePerUnitTotal)} per unit (no sales figures to total it)`)
           : "No overcharges found",
       );
     } else if (data.state === "error") {
@@ -209,7 +234,13 @@ export function AuditDashboard() {
         {statusText && <span className="text-sm text-muted-foreground">{statusText}</span>}
       </div>
 
-      {!liveReady && <SetupChecklist config={config} />}
+      {config && !liveReady && <SetupChecklist config={config} />}
+      {!config && configUnreachable && (
+        <div className="mb-6 rounded-md border border-warning/40 bg-warning/5 p-4 text-sm">
+          Couldn&apos;t reach the fee auditor&apos;s server to check its setup. Reload the page; if it keeps happening,
+          restart the fee auditor.
+        </div>
+      )}
 
       {feeReport?.cached && (
         <div className="mb-4 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
@@ -219,6 +250,11 @@ export function AuditDashboard() {
           . {feeReport.note}
         </div>
       )}
+
+      <div className="mb-6">
+        <ChargedFeesPanel />
+        <FeeChangePanel />
+      </div>
 
       <div className="mb-6">
         <RateCardPanel />
@@ -237,6 +273,7 @@ export function AuditDashboard() {
       {result && (
         <>
           <SummaryCards result={result} source={source} />
+          {feeSchedule && source === "live" && <PricingNote info={feeSchedule} />}
           {skipped.length > 0 && (
             <p className="mb-4 text-sm text-warning">
               {skipped.length} SKU{skipped.length === 1 ? "" : "s"} in the Library had no usable dimensions and were skipped.
@@ -327,6 +364,48 @@ function ExcludedNote({
   );
 }
 
+type FeeScheduleInfo = NonNullable<Extract<AuditResponse, { state: "result" }>["feeSchedule"]>;
+
+/**
+ * Which published rates the audit compared against, and why: the report's
+ * own date decides, not today's. Says so when the peak rates are estimates
+ * or when a rate change made both sides worth checking.
+ */
+function PricingNote({ info }: { info: FeeScheduleInfo }) {
+  const when = info.reportCreatedAt
+    ? new Date(info.reportCreatedAt).toLocaleString("en-US", { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit" })
+    : null;
+  return (
+    <p className="mb-4 text-sm text-muted-foreground">
+      Compared against Amazon&apos;s <strong className="text-foreground">{info.label}</strong>,{" "}
+      {info.peakSeason ? "holiday peak" : "non-peak"} rates
+      {when && <> — what was in force when Amazon produced this fee report ({when})</>}.
+      {info.peakEstimated && (
+        <span className="text-warning"> These peak rates are our estimate; Amazon hasn&apos;t published them yet.</span>
+      )}
+      {info.alsoChecked && (
+        <>
+          {" "}
+          The report is within 3 days of a rate change, so it was also checked against the{" "}
+          {info.alsoChecked.label} {info.alsoChecked.peakSeason ? "peak" : "non-peak"} rates; a gap only counts if
+          it&apos;s there on both.
+        </>
+      )}
+      {info.unitsBasis === "planning_t90" ? (
+        <> Yearly figures use each SKU&apos;s last 90 days of sales from Amazon&apos;s planning report.</>
+      ) : (
+        <> No sales figures were available, so findings are per unit only.</>
+      )}
+    </p>
+  );
+}
+
+/** Context notes (SIPP status, report timing) after the note that explains the finding. */
+function noteRank(n: string): number {
+  if (/^SIPP report: certified|^SIPP-certified: \$|produced within \d+ days of a rate change|^Not SIPP-certified: \$/.test(n)) return 1;
+  return 0;
+}
+
 function filterFindings(findings: AuditFinding[], filter: FilterKey): AuditFinding[] {
   if (filter === "all") return findings;
   const subset = findings.filter((f) => f.status === filter);
@@ -384,8 +463,19 @@ function FilterToolbar({
 function SummaryCards({ result, source }: { result: AuditResult; source: "demo" | "live" | null }) {
   const s = result.summary;
   const needsMeasurement = result.findings.filter((f) => f.status === "missing_measurement").length;
+  // A year at the last 90 days' sales pace, when units are known; otherwise
+  // the per-unit sum, labelled as such so it isn't read as dollars recovered.
+  const yearly = result.findings.some((f) => f.unitsSold != null);
+  const varianceYear = result.findings
+    .filter((f) => f.status === "measurement_variance")
+    .reduce((t, f) => t + f.recoverableTotal, 0);
   const cards = [
-    { label: "Recoverable (per-unit total)", value: money(s.recoverablePerUnitTotal), icon: TrendingDown, tone: "text-destructive" },
+    yearly
+      ? { label: "Overcharged, a year", value: money(s.recoverableTotal), icon: TrendingDown, tone: "text-destructive" }
+      : { label: "Overcharged (per-unit sum)", value: money(s.recoverablePerUnitTotal), icon: TrendingDown, tone: "text-destructive" },
+    ...(yearly && varianceYear > 0
+      ? [{ label: "Weight variance, a year", value: money(varianceYear), icon: AlertTriangle, tone: "text-warning" }]
+      : []),
     { label: "Overcharged SKUs", value: String(s.overcharges), icon: AlertTriangle, tone: "text-warning" },
     {
       label: "Weight variance",
@@ -536,7 +626,7 @@ function FindingsTable({
                           )}
                           title={
                             sippFromReport.has(f.sku.toLowerCase())
-                              ? "Certified in Amazon's SIPP report. Upload a newer report to change it."
+                              ? "Set by Amazon's SIPP report. Upload a newer report to change it."
                               : "Ships in Product Packaging. Tick only if Seller Central shows this listing as SIPP-certified - the audit then checks Amazon applies the discount."
                           }
                         >
@@ -593,7 +683,19 @@ function FindingsTable({
                       {money(f.feeDeltaPerUnit)}
                     </TableCell>
                     <TableCell className="text-right font-semibold tabular-nums">
-                      {f.recoverablePerUnit > 0 ? money(f.recoverablePerUnit) : "—"}
+                      {f.recoverablePerUnit > 0 ? (
+                        <>
+                          {money(f.recoverablePerUnit)}
+                          <span className="font-normal text-muted-foreground">/unit</span>
+                          {f.recoverableTotal > 0 && (
+                            <div className="text-xs font-normal text-muted-foreground">
+                              {money(f.recoverableTotal)} a year
+                            </div>
+                          )}
+                        </>
+                      ) : (
+                        "—"
+                      )}
                     </TableCell>
                     <TableCell className="max-w-xs">
                       {f.status === "missing_measurement" && href ? (
@@ -607,7 +709,18 @@ function FindingsTable({
                           <ExternalLink className="h-3 w-3" />
                         </a>
                       ) : f.notes.length > 0 ? (
-                        <span className="text-xs text-muted-foreground">{f.notes[0]}</span>
+                        // Every note, finding first: the SIPP or season context
+                        // used to be shown alone and could read as the opposite
+                        // of the finding.
+                        <ul className="space-y-1 text-xs text-muted-foreground">
+                          {[...f.notes]
+                            .sort((a, b) => noteRank(a) - noteRank(b))
+                            .map((n, i) => (
+                              <li key={i} className={i === 0 ? "text-foreground/80" : undefined}>
+                                {n}
+                              </li>
+                            ))}
+                        </ul>
                       ) : f.status === "ok" ? (
                         <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
                           <CheckCircle2 className="h-3.5 w-3.5 text-success" />

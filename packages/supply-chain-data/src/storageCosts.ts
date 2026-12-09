@@ -306,6 +306,12 @@ export interface PlanningRow {
   estimated_storage_cost_next_month?: number | null;
   ais_monthly?: number;
   ais_units?: number;
+  /** Amazon is charging the low-inventory-level fee on this SKU this week. */
+  lil_fee_this_week?: boolean | null;
+  /** Amazon has exempted this SKU from the low-inventory-level fee. */
+  lil_exempt?: boolean | null;
+  short_term_days_of_supply?: number | null;
+  long_term_days_of_supply?: number | null;
 }
 
 export async function fetchPlanning(gw: Gateway, reportId: string): Promise<{ ready: boolean; rows: PlanningRow[] }> {

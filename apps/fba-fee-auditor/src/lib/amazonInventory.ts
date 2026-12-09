@@ -1,7 +1,31 @@
 // Thin server-side client for Amazon Stranded + Unfulfillable inventory reports.
 // Same shape/pattern as amazonReport.ts: request → reuse-latest-DONE → parse.
 
+import fs from "node:fs";
+import path from "node:path";
 import { getSellerCentralConfig } from "./env";
+
+/**
+ * The last good aged result on disk, so a throttled Amazon (or a restart that
+ * empties the in-memory caches) shows the last report with its date instead of
+ * an error.
+ */
+const AGED_DISK = path.join(process.cwd(), ".data", "aged-last.json");
+function readAgedDisk(): AgedResult | null {
+  try {
+    return { ...(JSON.parse(fs.readFileSync(AGED_DISK, "utf8")) as AgedResult), stale: true };
+  } catch {
+    return null;
+  }
+}
+function writeAgedDisk(r: AgedResult) {
+  try {
+    fs.mkdirSync(path.dirname(AGED_DISK), { recursive: true });
+    fs.writeFileSync(AGED_DISK, JSON.stringify(r));
+  } catch (err) {
+    console.warn("could not save the aged report to disk:", err);
+  }
+}
 
 export interface StrandedRow {
   sku: string;
@@ -22,6 +46,14 @@ export interface StrandedRow {
   reservedQty: number;
   inboundQty: number;
   yourPrice: number | null;
+}
+
+/** One step of the aged-inventory surcharge, as Amazon reports it. */
+export interface AisTier {
+  /** "181-210", "211-240", ... "456-plus". */
+  tier: string;
+  units: number;
+  cost: number;
 }
 
 export interface AgedRow {
@@ -53,6 +85,11 @@ export interface AgedRow {
    * buckets above.
    */
   aisUnits: number;
+  /**
+   * Amazon's per-step split of the two figures above (181-210, 211-240 ...).
+   * Empty when the gateway predates it.
+   */
+  aisTiers: AisTier[];
   /** Cubic feet per unit, for projecting what the 91-180 bucket will cost. */
   itemVolumeCuFt: number | null;
   unitsShippedT30: number;
@@ -145,6 +182,7 @@ interface AgedDto {
   ltsf_risk_units: number;
   ais_monthly?: number;
   ais_units?: number;
+  ais_tiers?: AisTier[];
   item_volume_cuft?: number | null;
   units_shipped_t30?: number;
   units_shipped_t90?: number;
@@ -165,14 +203,16 @@ interface PlanningDto {
 export async function fetchAged(): Promise<AgedResult> {
   try {
     const inner = await _fetchAgedInner();
-    if (inner.ready) writeCache("aged", inner);
-    else {
-      const cached = readCache<AgedResult>("aged");
+    if (inner.ready) {
+      writeCache("aged", inner);
+      writeAgedDisk(inner);
+    } else {
+      const cached = readCache<AgedResult>("aged") ?? readAgedDisk();
       if (cached) return cached;
     }
     return inner;
   } catch (err) {
-    const cached = readCache<AgedResult>("aged");
+    const cached = readCache<AgedResult>("aged") ?? readAgedDisk();
     if (cached) return cached;
     throw err;
   }
@@ -211,6 +251,7 @@ async function _fetchAgedInner(): Promise<AgedResult> {
     ltsfRiskUnits: r.ltsf_risk_units,
     aisMonthly: r.ais_monthly ?? 0,
     aisUnits: r.ais_units ?? 0,
+    aisTiers: r.ais_tiers ?? [],
     itemVolumeCuFt: r.item_volume_cuft ?? null,
     unitsShippedT30: r.units_shipped_t30 ?? 0,
     unitsShippedT90: r.units_shipped_t90 ?? 0,
@@ -462,7 +503,13 @@ async function findLatestDone(reportTypeKey: string): Promise<LatestDone | null>
     return null;
   }
   const done = (Array.isArray(list) ? list : []).filter((r) => r.processingStatus === "DONE");
-  if (done.length === 0) return null;
+  if (done.length === 0) {
+    const cached = lastKnown.get(reportTypeKey);
+    if (cached?.createdTime) {
+      return { reportId: cached.reportId, createdTime: cached.createdTime, stale: true };
+    }
+    return null;
+  }
   done.sort((a, b) => (b.createdTime ?? b.dataEndTime ?? "").localeCompare(a.createdTime ?? a.dataEndTime ?? ""));
   const top = done[0];
   const createdTime = top.createdTime ?? top.dataEndTime ?? null;

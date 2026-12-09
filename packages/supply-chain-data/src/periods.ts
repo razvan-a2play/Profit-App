@@ -54,6 +54,11 @@ export interface PeriodSummary {
   fulfilmentPerUnit: number | null;
   /** Everything but Amazon's per-unit fulfilment fee — storage, AWD, aged, inbound, removals — per unit sold. */
   controllablePerUnit: number | null;
+  /**
+   * Storage and AWD cost per unit with the product mix held still. Only defined
+   * against a comparison period (see mixAdjustedCost), so null on a period alone.
+   */
+  mixAdjustedCostPerUnit: number | null;
   supplyChainPerUnit: number | null;
   /** Days-weighted average of the months' in-stock rates. */
   inStockRate: number | null;
@@ -251,6 +256,7 @@ function summarise(key: string, g: Granularity, ms: InventoryMonthSummary[], fee
     utilizationWeeks: [...ms].reverse().find((m) => m.utilizationWeeks != null)?.utilizationWeeks ?? null,
 
     fulfilmentPerUnit: div(fulfilmentFees, unitsSold, 3),
+    mixAdjustedCostPerUnit: null,
     controllablePerUnit:
       supplyChainCost != null && fulfilmentFees != null && unitsSold ? round((supplyChainCost - fulfilmentFees) / unitsSold, 3) : null,
     supplyChainPerUnit: div(supplyChainCost, unitsSold, 3),

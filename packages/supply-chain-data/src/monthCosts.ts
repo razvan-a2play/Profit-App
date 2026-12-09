@@ -35,6 +35,8 @@ export interface CachedMonth {
   storage: StorageFeeResult | null;
   billed: BilledFees | null;
   planning: PlanningRow[];
+  /** When the sales snapshot was taken; older than today when a refresh failed. */
+  planningAsOf?: string | null;
   storageReportId?: string | null;
   /** Amazon has not published storage fees for this month yet. */
   monthUnavailable?: boolean;
@@ -179,7 +181,9 @@ export async function loadMonthCosts(
     // then read as "this SKU sold nothing", condemning live products as dead
     // stock. A planning report older than a day is replaced.
     let planning: PlanningRow[] = cached?.planning ?? [];
+    let planningAsOf: string | null = cached?.planningAsOf ?? null;
     if (wantPlanning && !(planning.length > 0 && ageMs < 6 * 3600 * 1000)) {
+      // 1. Try for a fresh snapshot.
       try {
         const known = index.get("planning");
         const fresh = known?.updatedAt && Date.now() - new Date(known.updatedAt).getTime() < 24 * 3600 * 1000;
@@ -190,15 +194,39 @@ export async function loadMonthCosts(
         }
         if (planId) {
           const p = await fetchPlanning(gw, planId);
-          planning = p.rows;
+          if (p.rows.length > 0) {
+            planning = p.rows;
+            planningAsOf = new Date().toISOString();
+            // Remember the last report that actually had rows, separately
+            // from the one being waited on, so a pending request can't erase it.
+            index.set("planning-good", { reportId: planId });
+          }
           // Forget the id only when the report genuinely has no rows. A
-          // throttled answer is "ask later", not "this report is bad" — treating
-          // the two the same threw away a good report id and sent the next call
-          // back to the rate-limited listing, which returned nothing.
+          // throttled answer is "ask later", not "this report is bad".
           if (p.ready && p.rows.length === 0) index.set("planning", { reportId: null });
         }
       } catch {
-        /* planning is a nice-to-have; costs still stand without it */
+        /* fall through to the last good snapshot */
+      }
+
+      // 2. No fresh snapshot: use the last good one, and say how old it is.
+      // A day-old cutoff used to discard a perfectly readable report, then a
+      // rate-limited refresh failed, and the month went out with NO sales data
+      // — which every downstream view reads as "sold nothing". Old figures,
+      // labelled as old, are better than none.
+      if (planning.length === 0) {
+        try {
+          const good = index.get("planning-good") ?? index.get("planning");
+          if (good?.reportId) {
+            const p = await fetchPlanning(gw, good.reportId);
+            if (p.rows.length > 0) {
+              planning = p.rows;
+              planningAsOf = good.updatedAt ?? null;
+            }
+          }
+        } catch {
+          /* planning is a nice-to-have; costs still stand without it */
+        }
       }
     }
 
@@ -210,6 +238,7 @@ export async function loadMonthCosts(
       storage,
       billed,
       planning,
+      planningAsOf,
       storageReportId,
       monthUnavailable,
     };

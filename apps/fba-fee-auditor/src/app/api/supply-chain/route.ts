@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
 import { getCachedFeeReport } from "@/lib/feeReportCache";
-import { assessSupplyChain, fetchAwdStock } from "@platform/supply-chain-data";
+import { assessSupplyChain, fetchAwdStock, SUPPLY_CHAIN_LOGIC_VERSION } from "@platform/supply-chain-data";
 import { getGateway } from "@/lib/gateway";
 
 export const dynamic = "force-dynamic";
@@ -19,7 +19,8 @@ const DATA_DIR = path.join(process.cwd(), ".data");
 const STALE_AFTER_MS = 45_000;
 
 function cacheFile(month: string) {
-  return path.join(DATA_DIR, `supply-chain-${month}.json`);
+  // Versioned with the logic, so a settled month re-derives when the rules change.
+  return path.join(DATA_DIR, `supply-chain-${month}-v${SUPPLY_CHAIN_LOGIC_VERSION}.json`);
 }
 
 export async function GET(req: Request) {

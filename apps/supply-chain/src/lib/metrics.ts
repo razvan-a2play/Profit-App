@@ -52,6 +52,7 @@ export const METRICS: Record<string, Metric> = {
 
   inStockRate: { key: "inStockRate", label: "In-stock rate", format: (v) => pct(v), better: 1, change: "pp", help: "Days SKUs had sellable FBA stock, weighted by each SKU's six-month shipping pace" },
   skusStockedOut: { key: "skusStockedOut", label: "SKUs that ran out", format: count, better: -1, change: "pct", help: "Selling SKUs without sellable stock for more than 5% of a month" },
+  mixAdjustedCostPerUnit: { key: "mixAdjustedCostPerUnit", label: "Storage & AWD cost / unit, same mix", format: cents, better: -1, change: "pct", help: "FBA storage, AWD storage and AWD handling per unit sold, on the SKUs sold in both periods, with this period's units priced at each SKU's cost per unit from the comparison period: the change in how each product was run, not in which products sold" },
   controllablePerUnit: { key: "controllablePerUnit", label: "Storage & logistics / unit", format: cents, better: -1, change: "pct", help: "Storage, AWD, aged surcharge, inbound and removals per unit sold — everything except Amazon's fulfilment fee" },
   supplyChainPerUnit: { key: "supplyChainPerUnit", label: "Supply chain / unit", format: money2, better: -1, change: "pct" },
   landedCostPerUnit: { key: "landedCostPerUnit", label: "Landed cost / unit", format: money2, better: -1, change: "pct", help: "COGS per unit + supply-chain cost per unit sold" },

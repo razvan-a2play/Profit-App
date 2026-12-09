@@ -39,7 +39,9 @@ export const SCORECARD: ScoreMeasure[] = [
   // shipped volume over a trailing window. The period shows its latest month.
   { key: "utilizationWeeks", label: "Storage utilisation ratio (Amazon)", lever: "Stock volume held against what ships", better: -1, change: "pct", tolerance: 0.05 },
   { key: "agedSurcharge", label: "Aged-inventory surcharge", lever: "Removing or promoting stock before 181 days", better: -1, change: "pct", tolerance: 0.1 },
-  { key: "controllablePerUnit", label: "Storage & logistics / unit sold", lever: "Stock levels, AWD vs FBA placement, inbound choices", better: -1, change: "pct", tolerance: 0.03 },
+  // Cost per unit with the product mix held still: a plain cost per unit falls
+  // whenever more small products sell, so it would reward the mix, not the work.
+  { key: "mixAdjustedCostPerUnit", label: "Storage & AWD cost / unit, same mix", lever: "Stock levels and AWD vs FBA placement, product by product", better: -1, change: "pct", tolerance: 0.03 },
   { key: "storageShareOfSales", label: "Storage % of sales", lever: "Stock levels and placement", better: -1, change: "pp", tolerance: 0.001 },
   { key: "awdStoragePerUnitMonth", label: "AWD storage / unit-month", lever: "How long stock waits at AWD", better: -1, change: "pct", tolerance: 0.05 },
   { key: "inboundPerUnitReceived", label: "Inbound cost / unit received", lever: "Placement option, carton and shipment set-up", better: -1, change: "pct", tolerance: 0.05 },

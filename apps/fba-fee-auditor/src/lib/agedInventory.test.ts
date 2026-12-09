@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { toAgedSku, rankAged, totalAged } from "./agedInventory";
+import { toAgedSku, rankAged, totalAged, unsoldBeforeAgeing } from "./agedInventory";
 import type { AgedRow } from "./amazonInventory";
 
 const row = (p: Partial<AgedRow>): AgedRow => ({
@@ -18,6 +18,7 @@ const row = (p: Partial<AgedRow>): AgedRow => ({
   ltsfRiskUnits: 0,
   aisMonthly: 0,
   aisUnits: 0,
+  aisTiers: [],
   itemVolumeCuFt: null,
   unitsShippedT30: 0,
   unitsShippedT90: 0,
@@ -151,5 +152,101 @@ describe("will these actually cross the threshold", () => {
     const s = toAgedSku(row({ age0_90: 500, totalUnits: 500, unitsShippedT30: 300 }));
     expect(s.crossingUnits).toBe(0);
     expect(s.daysToClearCrossing).toBeNull();
+  });
+});
+
+describe("what will actually age, after sales", () => {
+  it("a fast seller's 91-180 bucket sells before it ages", () => {
+    // BTBM002 on 2026-12-09: 3,987 units aged 91-180, nothing older, 1,727 sold in 30 days.
+    const s = toAgedSku(row({ age91_180: 3987, totalUnits: 6079, unitsShippedT30: 1727, unitsShippedT90: 4323, itemVolumeCuFt: 0.0263 }));
+    expect(s.agingUnits).toBe(0);
+    expect(s.projectedMonthlyLtsf).toBe(0);
+    expect(s.action).toBeNull();
+  });
+
+  it("a slow seller ages all of it", () => {
+    // SEZ0101002: 2,101 already aged sell first, so the 2,029 behind them age too.
+    expect(unsoldBeforeAgeing(2101, 2029, 400 / 30)).toBe(2029);
+  });
+
+  it("older stock ahead in the queue lets some of the bucket age", () => {
+    // 100 aged sell first at 2/day; 90 aging units: capacity 180 > 90, r < 100*90/90 -> all 90.
+    expect(unsoldBeforeAgeing(100, 90, 2)).toBe(90);
+    expect(unsoldBeforeAgeing(10, 90, 2)).toBe(10);
+    expect(unsoldBeforeAgeing(0, 90, 2)).toBe(0);
+    expect(unsoldBeforeAgeing(0, 90, 0)).toBe(90);
+  });
+});
+
+describe("the 270-day step", () => {
+  it("flags units still in 241-270 after a month of sales, priced at the step-up", () => {
+    const s = toAgedSku(
+      row({
+        age181_270: 300,
+        totalUnits: 300,
+        aisMonthly: 4.5,
+        aisUnits: 300,
+        itemVolumeCuFt: 0.1,
+        unitsShippedT30: 30,
+        unitsShippedT90: 90,
+        aisTiers: [{ tier: "241-270", units: 100, cost: 1.5 }, { tier: "181-210", units: 200, cost: 1 }],
+      }),
+    );
+    // 30 sold from the oldest step leaves 70 in 241-270.
+    expect(s.cliffUnits).toBe(70);
+    // 70 x 0.1 x (5.45-1.50) + 200 x 0.1 x (1.00-0.50) = 27.65 + 10
+    expect(s.stepUpNextMonth).toBe(37.65);
+    expect(s.action?.kind).toBe("cliff");
+  });
+
+  it("says nothing about steps when the gateway sends none", () => {
+    const s = toAgedSku(row({ age181_270: 10, totalUnits: 10, itemVolumeCuFt: 0.1 }));
+    expect(s.cliffUnits).toBe(0);
+    expect(s.steps).toEqual([]);
+  });
+});
+
+describe("listing problems", () => {
+  it("flags stock with no sale in 90 days", () => {
+    const s = toAgedSku(row({ age0_90: 456, age91_180: 596, totalUnits: 1052 }));
+    expect(s.noSales90).toBe(true);
+    expect(s.action?.kind).toBe("no_sales");
+  });
+
+  it("flags a sales collapse but not a stock-out", () => {
+    const drop = toAgedSku(row({ age0_90: 31, age91_180: 76, totalUnits: 107, unitsShippedT30: 9, unitsShippedT90: 2349 }));
+    expect(drop.action?.kind).toBe("sales_dropped");
+    const stockout = toAgedSku(row({ age0_90: 1, totalUnits: 1, unitsShippedT30: 3, unitsShippedT90: 511 }));
+    expect(stockout.salesDropped).toBe(false);
+  });
+
+  it("does not ask for action when sales clear the aged units within a month", () => {
+    const s = toAgedSku(row({ age181_270: 20, totalUnits: 100, aisMonthly: 1.2, aisUnits: 20, unitsShippedT30: 60, unitsShippedT90: 150 }));
+    expect(s.action).toMatchObject({ kind: "clears", urgent: false });
+  });
+});
+
+describe("small amounts", () => {
+  it("notes a tiny surcharge without asking for action", () => {
+    const s = toAgedSku(row({ age181_270: 98, totalUnits: 391, aisMonthly: 1.47, aisUnits: 102, unitsShippedT30: 16, unitsShippedT90: 34 }));
+    expect(s.action).toMatchObject({ kind: "slow_aged", urgent: false });
+  });
+
+  it("says what the bill rises to when unsold units step up", () => {
+    const s = toAgedSku(
+      row({
+        age181_270: 2101,
+        totalUnits: 4283,
+        aisMonthly: 102.75,
+        aisUnits: 3414,
+        itemVolumeCuFt: 0.06,
+        unitsShippedT30: 400,
+        unitsShippedT90: 952,
+        aisTiers: [{ tier: "181-210", units: 3414, cost: 102.75 }],
+      }),
+    );
+    // 3414 - 400 sold = 3014 x 0.06 x 0.50 = 90.42 more
+    expect(s.stepUpNextMonth).toBe(90.42);
+    expect(s.action?.text).toContain("rising to about $193.17 next month");
   });
 });

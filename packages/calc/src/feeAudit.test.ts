@@ -40,10 +40,30 @@ describe("tierRank", () => {
     expect(tierRank("Small standard")).toBe(0);
     expect(tierRank("Large standard-size")).toBe(1);
     expect(tierRank("Small bulky")).toBe(2);
-    expect(tierRank("Large bulky")).toBe(3);
-    expect(tierRank("Extra-large 0 to 50 lb")).toBe(4);
+    expect(tierRank("Large bulky")).toBeGreaterThan(tierRank("Small bulky"));
+    expect(tierRank("Extra-large 0 to 50 lb")).toBeGreaterThan(tierRank("Large bulky"));
+    expect(tierRank("UsLargeStandardSize")).toBe(1);
     expect(tierRank(undefined)).toBe(-1);
     expect(tierRank("nonsense")).toBe(-1);
+  });
+
+  it("orders the 2027 tiers smallest to largest", () => {
+    const order = [
+      "Small standard",
+      "Large standard",
+      "Small bulky",
+      "Medium bulky",
+      "Large bulky",
+      "Extra-large bulky",
+      "Small oversize",
+      "Medium oversize",
+      "Large oversize",
+      "Long oversize",
+      "Special oversize light",
+      "Special oversize heavy",
+    ].map(tierRank);
+    expect(order.every((r) => r >= 0)).toBe(true);
+    for (let i = 1; i < order.length; i++) expect(order[i]).toBeGreaterThan(order[i - 1]);
   });
 
   it("orders small standard below large standard", () => {

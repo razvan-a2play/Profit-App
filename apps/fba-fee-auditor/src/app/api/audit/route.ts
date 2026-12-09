@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { auditCatalog } from "@platform/calc";
+import { auditCatalog, auditFeeReport } from "@platform/calc";
 import { getSellerCentralConfig, getProductLibraryConfig } from "@/lib/env";
 import {
   fetchRealMeasurements,
@@ -8,10 +8,17 @@ import {
   fetchActiveSkus,
 } from "@/lib/productLibrary";
 import { recordSnapshots } from "@/lib/measurementHistory";
-import { requestFeesReport, getReportStatus, fetchFeesRows, findLatestDoneReportId } from "@/lib/amazonReport";
+import { fetchAnnualUnits } from "@/lib/annualUnits";
+import {
+  requestFeesReport,
+  getReportStatus,
+  fetchFeesRows,
+  findLatestDoneReport,
+  reportCreatedTime,
+} from "@/lib/amazonReport";
 import { SAMPLE_AMAZON_ROWS, SAMPLE_REAL_MEASUREMENTS } from "@/lib/sampleData";
 import { rateCardOverride } from "@/lib/rateCard";
-import { getSippCertified } from "@/lib/sippCertification";
+import { getSippCertified, getSippReportedSkus, sippStatusOf } from "@/lib/sippCertification";
 import { getSippPortfolio, isCertified, sippOpportunityNote } from "@/lib/sippPortfolio";
 import {
   getCachedFeeReport,
@@ -41,25 +48,31 @@ export async function GET() {
 async function respondWithRows(
   rows: AmazonMeasuredRow[],
   reportId: string,
+  /** When Amazon produced the report: its fees are as of then. */
+  reportCreatedAt: string,
+  origin: string,
   cached?: { cached: true; fetchedAt: string; note: string },
 ) {
-  const [library, libraryIndex, hazmat, activeSkus] = await Promise.all([
+  const [library, libraryIndex, hazmat, activeSkus, annualUnits] = await Promise.all([
     fetchRealMeasurements(),
     fetchProductIndex(),
     fetchHazmatFlags(),
     fetchActiveSkus(),
+    fetchAnnualUnits(origin),
   ]);
 
-  // Apply the Library's Dangerous Goods classification to each measurement,
-  // and the SIPP certification you've marked. Certification is always a stated
-  // yes/no: an unticked SKU is "not certified", which is what lets the audit
-  // both apply a bulky packaging fee and spot a listing Amazon already treats
-  // as SIPP but that hasn't been ticked.
+  // Apply the Library's Dangerous Goods classification, SIPP status and units
+  // sold to each measurement. SIPP comes from Amazon's SIPP report: certified,
+  // listed as not certified, or - not in the report and not ticked by hand -
+  // unknown, which applies neither the discount nor the packaging fee.
+  // Units are a year at the last 90 days' pace, so a per-unit gap becomes money.
   const sippCertified = getSippCertified();
+  const sippReported = getSippReportedSkus();
   for (const m of library.measurements) {
     const key = m.sku.trim().toLowerCase();
     m.hazmat = hazmat.flags[key] ?? false;
-    m.sippCertified = sippCertified.has(key);
+    m.sippCertified = sippStatusOf(key, sippCertified, sippReported);
+    if (annualUnits[key] != null) m.unitsSold = annualUnits[key];
   }
 
   // Scope the audit to the Product Library. Amazon's fee report carries every
@@ -84,31 +97,22 @@ async function respondWithRows(
     .sort((a, b) => a.sku.localeCompare(b.sku));
   const scopedMeasurements = library.measurements.filter((m) => inLibrary(m.sku));
 
-  // Audit against the published rate card when one has been entered. Without
-  // it we fall back to the built-in table, which drifts every time Amazon
-  // revises rates — and drift reads as an overcharge that isn't real.
+  // Audit against the rates in force WHEN AMAZON PRODUCED THE REPORT - its
+  // season and its year's schedule - not the day this runs. A report reused
+  // from 14 Jan and audited on 15 Jan would otherwise show the peak premium
+  // and the new year's repricing as overcharges. Within 3 days of a change
+  // (Amazon refreshes the figures up to 72 h late) both sides are checked and
+  // only a gap that is an overcharge either way counts. See auditFeeReport.
   const card = rateCardOverride();
 
-  // Only hunt for hazmat mis-charges when the Library tracks hazmat AND we're
-  // comparing against a published card that actually carries hazmat rows.
-  // Against a stale built-in table this check produced false positives: a
-  // routine rate rise made the regular fee collide with the old hazmat rate.
-  const canDetectHazmat = hazmat.available && (card?.hazmat.length ?? 0) > 0;
-
-  const result = auditCatalog(scopedRows, scopedMeasurements, {
-    detectHazmatMischarge: canDetectHazmat,
-    ...(card
-      ? {
-          feeTable: {
-            regular: card.regular,
-            hazmat: card.hazmat,
-            sipp: card.sipp,
-            nonSippPackaging: card.nonSippPackaging,
-          },
-        }
-      : {}),
-    ...(card?.fuelSurchargeRate != null ? { fuelSurchargeRate: card.fuelSurchargeRate } : {}),
+  // Only hunt for hazmat mis-charges when the Library tracks hazmat. Against a
+  // stale table this once produced false positives: a routine rate rise made
+  // the regular fee collide with the old hazmat rate.
+  const audit = auditFeeReport(scopedRows, scopedMeasurements, new Date(reportCreatedAt), {
+    detectHazmatMischarge: hazmat.available,
   });
+  const result = { findings: audit.findings, summary: audit.summary };
+  const pricing = audit.pricing;
 
   // Amazon's SIPP report, when uploaded: say where it certifies a SKU, and where
   // it says a SKU could be enrolled but isn't - money Amazon itself estimates is
@@ -144,6 +148,21 @@ async function respondWithRows(
       source: "live",
       result,
       skippedSkus: library.skippedSkus.filter(inLibrary),
+      // Which published rates the audit used, and for which season. On a
+      // schedule whose peak rates Amazon has not published yet, the peak figure
+      // is an estimate, and the UI should say so.
+      feeSchedule: {
+        id: pricing.scheduleId,
+        label: pricing.scheduleLabel,
+        effectiveFrom: pricing.effectiveFrom,
+        peakSeason: pricing.peakSeason,
+        peakEstimated: pricing.peakEstimated,
+        reportCreatedAt,
+        alsoChecked: audit.alsoChecked
+          ? { label: audit.alsoChecked.scheduleLabel, peakSeason: audit.alsoChecked.peakSeason }
+          : null,
+        unitsBasis: Object.keys(annualUnits).length ? "planning_t90" : null,
+      },
       rateCard: card
         ? {
             source: card.source,
@@ -171,6 +190,7 @@ async function respondWithRows(
 }
 
 export async function POST(req: Request) {
+  const origin = new URL(req.url).origin;
   let body: AuditRequestBody;
   try {
     body = (await req.json()) as AuditRequestBody;
@@ -214,10 +234,12 @@ export async function POST(req: Request) {
     // several hours, so reuse the latest finished report when one exists;
     // otherwise (unless the user forced a refresh) request a fresh one and poll.
     let reportId = body.reportId;
+    let createdAt: string | null = null;
     if (!reportId) {
-      const existing = body.forceRefresh ? null : await findLatestDoneReportId();
+      const existing = body.forceRefresh ? null : await findLatestDoneReport();
       if (existing) {
-        reportId = existing;
+        reportId = existing.reportId;
+        createdAt = existing.createdTime;
         // fall through to the DONE path below
       } else {
         try {
@@ -228,7 +250,7 @@ export async function POST(req: Request) {
           // than making the tool unusable while Amazon's window is closed.
           const cached = getCachedFeeReport();
           if (!cached) throw e;
-          return await respondWithRows(cached.rows, cached.reportId, {
+          return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), origin, {
             cached: true,
             fetchedAt: cached.fetchedAt,
             note:
@@ -249,7 +271,7 @@ export async function POST(req: Request) {
       // hours over numbers that haven't changed.
       const cached = getCachedFeeReport();
       if (cached) {
-        return await respondWithRows(cached.rows, cached.reportId, {
+        return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), origin, {
           cached: true,
           fetchedAt: cached.fetchedAt,
           note:
@@ -282,8 +304,11 @@ export async function POST(req: Request) {
       );
     }
     // Keep the last good report so a later rate-limited run still has numbers.
-    storeFeeReport(reportId, amazon.rows);
-    return await respondWithRows(amazon.rows, reportId);
+    // A report polled to DONE was produced moments ago; one reused from the
+    // list carries its own time. Fall back to now only if Amazon gave neither.
+    createdAt = createdAt ?? (await reportCreatedTime(reportId)) ?? new Date().toISOString();
+    storeFeeReport(reportId, amazon.rows, createdAt);
+    return await respondWithRows(amazon.rows, reportId, createdAt, origin);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error running the audit.";
     // Last resort: if anything above failed but we hold a good report, audit
@@ -291,7 +316,7 @@ export async function POST(req: Request) {
     const cached = getCachedFeeReport();
     if (cached) {
       try {
-        return await respondWithRows(cached.rows, cached.reportId, {
+        return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), origin, {
           cached: true,
           fetchedAt: cached.fetchedAt,
           note: `Couldn't reach Amazon for a fresh fee report (${message}). Ran against the last good report, ${describeCacheAge(cached)}.`,
@@ -302,4 +327,9 @@ export async function POST(req: Request) {
     }
     return NextResponse.json({ state: "error", message } satisfies AuditResponse);
   }
+}
+
+/** A cached report's creation time; caches written before it was kept use when it was fetched. */
+function cachedCreatedAt(c: { reportCreatedAt?: string | null; fetchedAt: string }): string {
+  return c.reportCreatedAt ?? c.fetchedAt;
 }
