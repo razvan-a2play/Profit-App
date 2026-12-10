@@ -1,5 +1,6 @@
 import { getMeasurementAlertState, verificationAppendix } from "@/lib/measurementAlerts";
 import { getRun } from "@/lib/measurementRuns";
+import { feeCheckHtml, statusSubject } from "@/lib/feeCheck";
 import {
   changeEmailHtml,
   changeSubject,
@@ -19,9 +20,9 @@ export async function GET(req: Request) {
   let subject = "";
   let html = `<p style="font-family:system-ui;color:#555">No check has run yet.</p>`;
   if (r) {
-    const appendix = verificationAppendix(run?.comparison ?? null, `${origin}/measurement-checks/${r.runId ?? ""}`, origin);
+    const appendix = (run?.feeCheck ? feeCheckHtml(run.feeCheck) : "") + verificationAppendix(run?.comparison ?? null, `${origin}/measurement-checks/${r.runId ?? ""}`, origin);
     if (r.changes && r.changes.length > 0) {
-      subject = changeSubject(r.changes);
+      subject = statusSubject(changeSubject(r.changes), { remeasured: r.changes.length, nowOverBox: r.changes.filter((c) => c.verdict === "now_overcharged").length }, run?.feeCheck ?? null);
       html = changeEmailHtml(r.changes, origin, appendix);
     } else {
       const status: DailyStatus = {
@@ -30,7 +31,7 @@ export async function GET(req: Request) {
         reportCreatedAt: r.reportCreatedAt,
         reason: r.message,
       };
-      subject = dailyStatusSubject(status);
+      subject = statusSubject(dailyStatusSubject(status), { failed: status.kind === "failed" }, run?.feeCheck ?? null);
       html = dailyStatusEmailHtml(status, origin, appendix);
     }
   }

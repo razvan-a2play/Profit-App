@@ -4,6 +4,7 @@ import { headers } from "next/headers";
 import { getRun } from "@/lib/measurementRuns";
 import { changeEmailHtml } from "@/lib/measurementChanges";
 import { comparisonHtml } from "@/lib/reportComparison";
+import { feeCheckHtml } from "@/lib/feeCheck";
 
 export const dynamic = "force-dynamic";
 
@@ -37,6 +38,8 @@ export default async function MeasurementCheckPage({ params }: { params: Promise
       {run.changes && run.changes.length > 0 && (
         <div dangerouslySetInnerHTML={{ __html: changeEmailHtml(run.changes, origin) }} />
       )}
+
+      {run.feeCheck && <div className="mb-6" dangerouslySetInnerHTML={{ __html: feeCheckHtml(run.feeCheck) }} />}
 
       {run.comparison ? (
         <>

@@ -24,6 +24,7 @@ import { getSippCertified, getSippReportedSkus, sippStatusOf } from "@/lib/sippC
 import { sendMail, type MailAttachment } from "@/lib/mailer";
 import { compareReports, comparisonHtml, comparisonCsv, type ReportComparison } from "@/lib/reportComparison";
 import { saveRun, runIdFor } from "@/lib/measurementRuns";
+import { buildFeeCheck, feeCheckCsv, feeCheckHtml, statusSubject, type FeeCheck } from "@/lib/feeCheck";
 import {
   detectMeasurementChanges,
   changeEmailHtml,
@@ -130,6 +131,53 @@ async function loadComparison(
 }
 
 /**
+ * Audit one fee report against the Library: Amazon's fee and measurement next
+ * to what the approved box should cost, for every SKU not archived.
+ */
+async function auditReport(rows: AmazonMeasuredRow[], createdAt: string, origin: string) {
+  const [library, hazmat, activeSkus, productIndex, annualUnits] = await Promise.all([
+    fetchRealMeasurements(),
+    fetchHazmatFlags(),
+    fetchActiveSkus(),
+    fetchProductIndex(),
+    fetchAnnualUnits(origin),
+  ]);
+  const certified = getSippCertified();
+  const reported = getSippReportedSkus();
+  for (const m of library.measurements) {
+    const key = m.sku.trim().toLowerCase();
+    m.hazmat = hazmat.flags[key] ?? false;
+    m.sippCertified = sippStatusOf(key, certified, reported);
+    if (annualUnits[key] != null) m.unitsSold = annualUnits[key];
+  }
+  // Every product Amazon reports, except ones archived in the Library. A
+  // listing with no box in the Library still alerts - Amazon re-measuring it
+  // is worth knowing - it just has nothing to compare with.
+  const archived = (sku: string) => {
+    const k = sku.trim().toLowerCase();
+    return !!productIndex[k] && !activeSkus.has(k);
+  };
+  return auditFeeReport(
+    rows.filter((r) => !archived(r.sku)),
+    library.measurements.filter((m) => !archived(m.sku)),
+    new Date(createdAt),
+    { detectHazmatMischarge: hazmat.available },
+  );
+}
+
+/** The fee check for a report, or null if it can't be read or audited. */
+async function feeCheckFor(reportId: string, createdAt: string | null, origin: string, rows?: AmazonMeasuredRow[]): Promise<FeeCheck | null> {
+  try {
+    const got = rows ? { ready: true, rows } : await fetchFeesRows(reportId);
+    if (!got.ready) return null;
+    const audit = await auditReport(got.rows, createdAt ?? new Date().toISOString(), origin);
+    return buildFeeCheck(audit.findings, reportId, createdAt);
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Check the newest fee report for re-measured SKUs and email any changes.
  * `force` ("Check now") re-checks a report already checked and only emails when
  * something changed; the scheduled daily run always emails. Every run is saved
@@ -141,6 +189,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
   const runId = runIdFor(ranAt);
   const runUrl = `${opts.origin}/measurement-checks/${runId}`;
 
+  let fc: FeeCheck | null = null;
   const finish = (r: Omit<MeasurementCheckResult, "ranAt">, cmp: ReportComparison | null): MeasurementCheckResult => {
     const result: MeasurementCheckResult = { ranAt, runId, ...r };
     s.lastResult = result;
@@ -154,15 +203,20 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
       emailed: r.emailed,
       changes: r.changes,
       comparison: cmp,
+      feeCheck: fc,
     });
     return result;
   };
 
   // What every email carries so it can be checked: which two reports, every
   // product side by side, a link to the saved run, and the same as a CSV.
-  const appendix = (cmp: ReportComparison | null) => verificationAppendix(cmp, runUrl, opts.origin);
-  const attach = (cmp: ReportComparison | null): MailAttachment[] =>
-    cmp
+  // The fee check (Amazon's fee vs the box) comes first, then the reports.
+  const appendix = (cmp: ReportComparison | null) => (fc ? feeCheckHtml(fc) : "") + verificationAppendix(cmp, runUrl, opts.origin);
+  const attach = (cmp: ReportComparison | null): MailAttachment[] => [
+    ...(fc
+      ? [{ filename: `fba-fee-vs-box-${fc.reportId}.csv`, content: feeCheckCsv(fc), contentType: "text/csv" }]
+      : []),
+    ...(cmp
       ? [
           {
             filename: `fee-reports-${cmp.previous.reportId}-vs-${cmp.current.reportId}.csv`,
@@ -170,7 +224,8 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
             contentType: "text/csv",
           },
         ]
-      : [];
+      : []),
+  ];
 
   if (!s.enabled && !opts.force) {
     return { ranAt, outcome: "disabled", message: "Measurement alerts are switched off." };
@@ -188,7 +243,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
     try {
       const sent = await sendMail(
         s.email,
-        dailyStatusSubject(status),
+        statusSubject(dailyStatusSubject(status), { failed: status.kind === "failed" }, fc),
         dailyStatusEmailHtml(status, opts.origin, appendix(cmp)),
         attach(cmp),
       );
@@ -206,7 +261,9 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
       return daily({ outcome: "no_report", message }, { kind: "failed", checked: watched().length, reason: message }, null);
     }
     if (latest.reportId === s.lastReportId && !opts.force) {
-      // No newer report: show the last comparison that was made.
+      // No newer report: show the last comparison that was made, and check
+      // the fees on the latest report again (the Library may have changed).
+      fc = await feeCheckFor(latest.reportId, latest.createdTime, opts.origin);
       const cmp = s.previousReportId
         ? await loadComparison(s.previousReportId, { reportId: latest.reportId, createdAt: latest.createdTime }, watched())
         : null;
@@ -230,34 +287,8 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
     const createdAt = latest.createdTime ?? ranAt;
     storeFeeReport(latest.reportId, amazon.rows, createdAt);
 
-    const [library, hazmat, activeSkus, productIndex, annualUnits] = await Promise.all([
-      fetchRealMeasurements(),
-      fetchHazmatFlags(),
-      fetchActiveSkus(),
-      fetchProductIndex(),
-      fetchAnnualUnits(opts.origin),
-    ]);
-    const certified = getSippCertified();
-    const reported = getSippReportedSkus();
-    for (const m of library.measurements) {
-      const key = m.sku.trim().toLowerCase();
-      m.hazmat = hazmat.flags[key] ?? false;
-      m.sippCertified = sippStatusOf(key, certified, reported);
-      if (annualUnits[key] != null) m.unitsSold = annualUnits[key];
-    }
-    // Every product Amazon reports, except ones archived in the Library. A
-    // listing with no box in the Library still alerts - Amazon re-measuring it
-    // is worth knowing - it just has nothing to compare with.
-    const archived = (sku: string) => {
-      const k = sku.trim().toLowerCase();
-      return !!productIndex[k] && !activeSkus.has(k);
-    };
-    const audit = auditFeeReport(
-      amazon.rows.filter((r) => !archived(r.sku)),
-      library.measurements.filter((m) => !archived(m.sku)),
-      new Date(createdAt),
-      { detectHazmatMischarge: hazmat.available },
-    );
+    const audit = await auditReport(amazon.rows, createdAt, opts.origin);
+    fc = buildFeeCheck(audit.findings, latest.reportId, createdAt);
     await recordSnapshots(audit.findings, latest.reportId);
 
     const firstRun = Object.keys(s.baseline).length === 0;
@@ -300,7 +331,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
     let emailed = false;
     let emailError: string | undefined;
     if (s.enabled && s.email) {
-      const sent = await sendMail(s.email, changeSubject(changes), changeEmailHtml(changes, opts.origin, appendix(cmp)), attach(cmp));
+      const sent = await sendMail(s.email, statusSubject(changeSubject(changes), { remeasured: changes.length, nowOverBox: changes.filter((c) => c.verdict === "now_overcharged").length }, fc), changeEmailHtml(changes, opts.origin, appendix(cmp)), attach(cmp));
       emailed = sent.sent;
       emailError = sent.sent ? undefined : sent.reason;
     } else {
