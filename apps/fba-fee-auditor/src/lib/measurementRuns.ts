@@ -9,6 +9,7 @@ import fs from "node:fs";
 import path from "node:path";
 import type { ReportComparison } from "@/lib/reportComparison";
 import type { FeeCheck } from "./feeCheck";
+import type { TaskEvent } from "./clickupTasks";
 import type { MeasurementChange } from "@/lib/measurementChanges";
 
 const DIR = path.join(process.cwd(), ".data", "measurement-checks");
@@ -25,6 +26,8 @@ export interface StoredRun {
   comparison: ReportComparison | null;
   /** Amazon's fee vs the Library box for every SKU (older runs have none). */
   feeCheck?: FeeCheck | null;
+  /** What this check did in ClickUp; null when ClickUp isn't set up. */
+  tasks?: TaskEvent[] | null;
 }
 
 export interface RunSummary {

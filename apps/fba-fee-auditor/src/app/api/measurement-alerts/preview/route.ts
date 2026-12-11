@@ -1,5 +1,6 @@
 import { getMeasurementAlertState, verificationAppendix } from "@/lib/measurementAlerts";
 import { getRun } from "@/lib/measurementRuns";
+import { clickUpTasksHtml } from "@/lib/clickupTasks";
 import { feeCheckHtml, statusSubject } from "@/lib/feeCheck";
 import {
   changeEmailHtml,
@@ -20,7 +21,7 @@ export async function GET(req: Request) {
   let subject = "";
   let html = `<p style="font-family:system-ui;color:#555">No check has run yet.</p>`;
   if (r) {
-    const appendix = (run?.feeCheck ? feeCheckHtml(run.feeCheck) : "") + verificationAppendix(run?.comparison ?? null, `${origin}/measurement-checks/${r.runId ?? ""}`, origin);
+    const appendix = (run?.feeCheck ? feeCheckHtml(run.feeCheck) : "") + clickUpTasksHtml(run?.tasks) + verificationAppendix(run?.comparison ?? null, `${origin}/measurement-checks/${r.runId ?? ""}`, origin);
     if (r.changes && r.changes.length > 0) {
       subject = statusSubject(changeSubject(r.changes), { remeasured: r.changes.length, nowOverBox: r.changes.filter((c) => c.verdict === "now_overcharged").length }, run?.feeCheck ?? null);
       html = changeEmailHtml(r.changes, origin, appendix);

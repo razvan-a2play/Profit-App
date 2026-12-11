@@ -27,6 +27,7 @@ interface State {
   lastReportId: string | null;
   trackedSkus: number;
   lastResult: MeasurementCheckResult | null;
+  clickUp: { configured: boolean; raised: number };
 }
 
 const dims = (c: MeasurementChange["now"]["sides"]) =>
@@ -151,6 +152,12 @@ export function MeasurementAlerts() {
           {state.trackedSkus > 0
             ? `Watching ${state.trackedSkus} SKUs, against fee report ${state.lastReportId}.`
             : "Nothing recorded yet: the first check records Amazon's current measurements, and changes are emailed from the next report on."}
+        </p>
+
+        <p className="text-xs text-muted-foreground">
+          {state.clickUp.configured
+            ? `ClickUp tasks are on: one task per SKU when Amazon charges more than your box should cost, or re-measures it. ${state.clickUp.raised} raised so far.`
+            : "ClickUp tasks are off: add CLICKUP_API_TOKEN to .env.local and restart the app."}
         </p>
 
         {r && (

@@ -2,7 +2,7 @@
 // charges against the fee the Product Library box should cost. Built from the
 // audit's findings, so it says exactly what the Fee Audit page says.
 
-import type { AuditFinding } from "@platform/calc";
+import type { AuditFinding, Sides } from "@platform/calc";
 
 export type FeeCheckStatus = "overcharge" | "measurement_variance" | "undercharge" | "ok" | "missing_measurement";
 
@@ -17,6 +17,13 @@ export interface FeeCheckRow {
   unitsPerYear: number | null;
   /** deltaPerUnit x units a year, when units are known. */
   perYear: number | null;
+  /** What a ClickUp task needs to stand on its own (older saved runs have none). */
+  amazonSides?: Sides | null;
+  amazonWeightLb?: number | null;
+  amazonTier?: string | null;
+  boxSides?: Sides | null;
+  boxWeightLb?: number | null;
+  boxTier?: string | null;
 }
 
 export interface FeeCheck {
@@ -53,6 +60,12 @@ export function buildFeeCheck(findings: AuditFinding[], reportId: string, report
         deltaPerUnit: delta,
         unitsPerYear: units,
         perYear: units != null ? Math.round(delta * units) : null,
+        amazonSides: f.amazonSides ?? null,
+        amazonWeightLb: f.amazonWeightLb ?? null,
+        amazonTier: f.amazonTier ?? null,
+        boxSides: f.realSides ?? null,
+        boxWeightLb: f.realWeightLb ?? null,
+        boxTier: f.correctTier ?? null,
       };
     })
     .sort((a, b) => ORDER[a.status] - ORDER[b.status] || (b.perYear ?? 0) - (a.perYear ?? 0) || a.sku.localeCompare(b.sku));

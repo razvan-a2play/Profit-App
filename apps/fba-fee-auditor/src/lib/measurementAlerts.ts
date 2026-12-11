@@ -25,6 +25,7 @@ import { sendMail, type MailAttachment } from "@/lib/mailer";
 import { compareReports, comparisonHtml, comparisonCsv, type ReportComparison } from "@/lib/reportComparison";
 import { saveRun, runIdFor } from "@/lib/measurementRuns";
 import { buildFeeCheck, feeCheckCsv, feeCheckHtml, statusSubject, type FeeCheck } from "@/lib/feeCheck";
+import { clickUpClient, clickUpTasksHtml, loadTaskStore, syncClickUpTasks, type TaskEvent } from "@/lib/clickupTasks";
 import {
   detectMeasurementChanges,
   changeEmailHtml,
@@ -94,7 +95,18 @@ export function getMeasurementAlertState() {
     lastReportId: s.lastReportId,
     trackedSkus: Object.keys(s.baseline).length,
     lastResult: s.lastResult,
+    clickUp: clickUpState(),
   };
+}
+
+function clickUpState() {
+  let raised = 0;
+  try {
+    raised = Object.values(loadTaskStore().tasks).filter((t) => !t.resolvedAt).length;
+  } catch {
+    // A damaged file shows up in the next check's result.
+  }
+  return { configured: clickUpClient() != null, raised };
 }
 
 export function saveMeasurementAlertSettings(input: Partial<MeasurementAlertSettings>) {
@@ -190,6 +202,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
   const runUrl = `${opts.origin}/measurement-checks/${runId}`;
 
   let fc: FeeCheck | null = null;
+  let tasks: TaskEvent[] | null = null;
   const finish = (r: Omit<MeasurementCheckResult, "ranAt">, cmp: ReportComparison | null): MeasurementCheckResult => {
     const result: MeasurementCheckResult = { ranAt, runId, ...r };
     s.lastResult = result;
@@ -204,6 +217,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
       changes: r.changes,
       comparison: cmp,
       feeCheck: fc,
+      tasks,
     });
     return result;
   };
@@ -211,7 +225,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
   // What every email carries so it can be checked: which two reports, every
   // product side by side, a link to the saved run, and the same as a CSV.
   // The fee check (Amazon's fee vs the box) comes first, then the reports.
-  const appendix = (cmp: ReportComparison | null) => (fc ? feeCheckHtml(fc) : "") + verificationAppendix(cmp, runUrl, opts.origin);
+  const appendix = (cmp: ReportComparison | null) => (fc ? feeCheckHtml(fc) : "") + clickUpTasksHtml(tasks) + verificationAppendix(cmp, runUrl, opts.origin);
   const attach = (cmp: ReportComparison | null): MailAttachment[] => [
     ...(fc
       ? [{ filename: `fba-fee-vs-box-${fc.reportId}.csv`, content: feeCheckCsv(fc), contentType: "text/csv" }]
@@ -264,6 +278,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
       // No newer report: show the last comparison that was made, and check
       // the fees on the latest report again (the Library may have changed).
       fc = await feeCheckFor(latest.reportId, latest.createdTime, opts.origin);
+      tasks = await syncClickUpTasks(fc, []);
       const cmp = s.previousReportId
         ? await loadComparison(s.previousReportId, { reportId: latest.reportId, createdAt: latest.createdTime }, watched())
         : null;
@@ -298,6 +313,10 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
       const r = bySku.get(c.sku.trim().toLowerCase());
       if (r) c.listing = { asin: r.asin, fnsku: r.fnsku, productName: r.productName };
     }
+
+    // Tasks first, so the email can link to them. "Check now" raises them too:
+    // a re-measure is only detected once, whichever run sees it.
+    tasks = await syncClickUpTasks(fc, changes);
 
     // The report this one is compared with: the one checked last time, or -
     // re-checking the same report - the one before it.

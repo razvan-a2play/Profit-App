@@ -5,6 +5,7 @@ import { getRun } from "@/lib/measurementRuns";
 import { changeEmailHtml } from "@/lib/measurementChanges";
 import { comparisonHtml } from "@/lib/reportComparison";
 import { feeCheckHtml } from "@/lib/feeCheck";
+import { clickUpTasksHtml } from "@/lib/clickupTasks";
 
 export const dynamic = "force-dynamic";
 
@@ -40,6 +41,7 @@ export default async function MeasurementCheckPage({ params }: { params: Promise
       )}
 
       {run.feeCheck && <div className="mb-6" dangerouslySetInnerHTML={{ __html: feeCheckHtml(run.feeCheck) }} />}
+      {!!run.tasks?.length && <div className="mb-6" dangerouslySetInnerHTML={{ __html: clickUpTasksHtml(run.tasks) }} />}
 
       {run.comparison ? (
         <>
