@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { AmazonMeasuredRow } from "@platform/calc";
-import { compareReports, comparisonCsv, comparisonHtml } from "./reportComparison";
+import { compareReports, comparisonCsv, comparisonHtml, explainFeeChange } from "./reportComparison";
 
 const row = (sku: string, o: Partial<AmazonMeasuredRow> = {}): AmazonMeasuredRow => ({
   sku,
@@ -41,6 +41,40 @@ describe("compareReports", () => {
     expect(comparisonHtml(cmp)).toContain("2026-12-09 06:30 UTC");
     const csv = comparisonCsv(cmp).split("\r\n");
     expect(csv[0]).toContain("Previous report 111");
-    expect(csv[2]).toBe("B,B0B,changed,10,8,3,1.2,UsLargeStandardSize,5,10,8,3,1.4,UsLargeStandardSize,5");
+    expect(csv[2]).toBe("B,B0B,changed,10,8,3,1.2,UsLargeStandardSize,5,10,8,3,1.4,UsLargeStandardSize,5,");
+  });
+});
+
+describe("why a fee changed with the same measurement", () => {
+  const m = (fee: number, price: number | null) => ({ longest: 5.39, median: 3.62, shortest: 2.01, weightLb: 0.22, tier: "UsLargeStandardSize", fee, price });
+  const dec = (d: string) => `2026-12-${d}T08:25:00Z`;
+
+  it("price dropped under $10: the low-price rate, no action (SPBATH0034)", () => {
+    const r = explainFeeChange(m(4.36, 12.99), m(3.51, 9.97), dec("12"), dec("14"));
+    expect(r).toEqual({ explained: true, text: "Price went from $12.99 to $9.97. Under $10 Amazon charges a lower FBA fee. No action needed." });
+  });
+
+  it("price back to $10 or more: the normal rate again", () => {
+    expect(explainFeeChange(m(3.51, 9.97), m(4.36, 10.99), dec("12"), dec("14")).text).toContain("normal FBA fee again");
+  });
+
+  it("peak season starting or ending, and a new rate schedule", () => {
+    expect(explainFeeChange(m(3.2, 15), m(3.5, 15), "2026-10-14T08:00:00Z", "2026-10-15T08:00:00Z").text).toContain("peak rates started");
+    expect(explainFeeChange(m(3.5, 15), m(3.2, 15), "2027-01-14T08:00:00Z", "2027-01-15T08:00:00Z")).toMatchObject({ explained: true });
+  });
+
+  it("anything else is flagged, not explained away", () => {
+    const r = explainFeeChange(m(3.51, 15), m(3.9, 15), dec("12"), dec("14"));
+    expect(r.explained).toBe(false);
+    expect(r.text).toContain("Worth a look");
+    // Old saved checks carry no price: never guess a price reason.
+    expect(explainFeeChange(m(4.36, null), m(3.51, null), dec("12"), dec("14")).explained).toBe(false);
+  });
+
+  it("shows the reason in the email and the CSV", () => {
+    const cmp = compareReports(prev, [row("D", { yourPrice: 12.99, expectedFulfillmentFee: 4.36 })], cur, [row("D", { yourPrice: 9.97, expectedFulfillmentFee: 3.51 })], ["d"]);
+    expect(comparisonHtml(cmp)).toContain("Fee changed. Price went from $12.99 to $9.97.");
+    expect(comparisonCsv(cmp)).toContain("Under $10 Amazon charges a lower FBA fee. No action needed.");
+    expect(compareReports(prev, [row("E")], cur, [row("E", { itemPackageWeight: 2 })], ["e"]).rows[0].feeReason).toBeUndefined();
   });
 });
