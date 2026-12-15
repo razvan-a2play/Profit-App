@@ -1,6 +1,7 @@
 // Loads everything the AWD ageing report needs from the gateway and the
 // Product Library. Shared by the AWD Ageing page and the monthly email.
 
+import { storageCostsMonth } from "./storageCosts";
 import { getSellerCentralConfig } from "@/lib/env";
 import { fetchCartonSpecs } from "@/lib/productLibrary";
 import {
@@ -60,8 +61,7 @@ export interface AwdAgeingData extends AwdAgeingReport {
   forecastSource: string;
 }
 
-/** `origin`: this app's own base URL, for its storage-costs endpoint. */
-export async function loadAwdAgeing(origin: string): Promise<AwdAgeingData> {
+export async function loadAwdAgeing(): Promise<AwdAgeingData> {
   const [receiptsRes, inventory, cartons] = await Promise.all([
     gw(`/awd/receipts?months=${HISTORY_MONTHS}`),
     gw(`/awd/inventory`),
@@ -82,9 +82,7 @@ export async function loadAwdAgeing(origin: string): Promise<AwdAgeingData> {
   // forecast doesn't list.
   const dailyOutflow: Record<string, number> = {};
   try {
-    const costs = await fetch(`${origin}/api/storage-costs`, {
-      cache: "no-store",
-    }).then((r) => r.json());
+    const costs = await storageCostsMonth();
     for (const p of costs.planning ?? []) {
       if (p.sku && p.units_shipped_t90 != null) {
         dailyOutflow[String(p.sku).trim().toLowerCase()] =

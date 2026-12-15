@@ -9,10 +9,10 @@
 // can then check the discount is actually applied, which inferring
 // certification from a lower fee could never do.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "sipp-portfolio.json");
 
 /** Only the US marketplace is audited — the fee report is the US one. */

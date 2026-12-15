@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import { NextResponse } from "next/server";
 import { runMeasurementCheck } from "@/lib/measurementAlerts";
 
@@ -11,6 +12,6 @@ export const maxDuration = 300;
  */
 export async function POST(req: Request) {
   const url = new URL(req.url);
-  const result = await runMeasurementCheck({ force: url.searchParams.get("force") === "1", origin: url.origin });
+  const result = await runMeasurementCheck({ force: url.searchParams.get("force") === "1", origin: publicOrigin(req) });
   return NextResponse.json(result);
 }

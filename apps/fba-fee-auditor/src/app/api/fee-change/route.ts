@@ -1,3 +1,4 @@
+import { storageCostsMonth } from "@/lib/storageCosts";
 import { NextResponse } from "next/server";
 import { FEE_SCHEDULES, scheduleInEffect } from "@platform/calc";
 import { getCachedFeeReport } from "@/lib/feeReportCache";
@@ -15,8 +16,7 @@ export const dynamic = "force-dynamic";
  * the Product Library, so it makes no Amazon call of its own and answers
  * instantly.
  */
-export async function GET(req: Request) {
-  const url = new URL(req.url);
+export async function GET() {
   const today = new Date();
   const from = scheduleInEffect(today);
   const day = today.toISOString().slice(0, 10);
@@ -55,7 +55,7 @@ export async function GET(req: Request) {
   // without them the change is still shown per unit, just not in dollars.
   const monthlyUnits: Record<string, number> = {};
   try {
-    const costs = await fetch(`${url.origin}/api/storage-costs`, { cache: "no-store" }).then((r) => r.json());
+    const costs = await storageCostsMonth();
     for (const p of costs.planning ?? []) {
       if (p.sku && p.units_shipped_t90 != null) {
         monthlyUnits[String(p.sku).trim().toLowerCase()] = Math.round(p.units_shipped_t90 / 3);

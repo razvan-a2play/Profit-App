@@ -138,10 +138,10 @@ export function parsePastedDashboard(text: string): PastedDashboard {
 //   2. The paste is manual work; it should survive app restarts so the user
 //      only redoes it when Amazon's numbers actually change (monthly).
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "dashboard-paste.json");
 
 export function storePastedDashboard(d: PastedDashboard) {

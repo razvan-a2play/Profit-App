@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import { NextResponse } from "next/server";
 import { loadAwdAgeing } from "@/lib/awdAgeingData";
 import { awdReportCsv, awdReportHtml, awdReportSubject, type AwdReportInput } from "@/lib/awdReport";
@@ -20,7 +21,7 @@ async function handle(req: Request) {
 
   let data;
   try {
-    data = await loadAwdAgeing(url.origin);
+    data = await loadAwdAgeing();
   } catch (err) {
     return NextResponse.json({ sent: false, error: err instanceof Error ? err.message : "AWD data failed" }, { status: 502 });
   }
@@ -29,7 +30,7 @@ async function handle(req: Request) {
     skus: data.skus,
     historyFrom: data.historyFrom,
     receiptsComplete: data.receiptsComplete,
-    origin: url.origin,
+    origin: publicOrigin(req),
   };
   const subject = (test ? "[Test] " : "") + awdReportSubject(input);
   const html = awdReportHtml(input);

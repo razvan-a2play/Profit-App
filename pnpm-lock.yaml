@@ -32,6 +32,9 @@ importers:
       '@platform/ui':
         specifier: workspace:*
         version: link:../../packages/ui
+      '@supabase/ssr':
+        specifier: ^0.5.2
+        version: 0.5.2(@supabase/supabase-js@2.105.3)
       '@supabase/supabase-js':
         specifier: ^2.53.0
         version: 2.105.3
@@ -347,6 +350,8 @@ importers:
       vitest:
         specifier: ^3.2.4
         version: 3.2.4(@types/node@22.19.17)(jiti@1.21.7)
+
+  packages/theme: {}
 
   packages/ui:
     dependencies:

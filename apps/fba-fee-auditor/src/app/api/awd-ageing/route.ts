@@ -6,7 +6,7 @@ export const maxDuration = 120;
 
 export async function GET(req: Request) {
   try {
-    return NextResponse.json(await loadAwdAgeing(new URL(req.url).origin));
+    return NextResponse.json(await loadAwdAgeing());
   } catch (err) {
     return NextResponse.json({ error: err instanceof Error ? err.message : "AWD ageing failed." }, { status: 502 });
   }

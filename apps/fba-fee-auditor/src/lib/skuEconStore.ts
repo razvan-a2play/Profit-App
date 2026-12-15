@@ -6,10 +6,10 @@
 // whole decision table empties out whenever that happens. We refresh whenever
 // Amazon cooperates and otherwise serve the last good copy.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "sku-econ.json");
 
 export interface SkuEcon {

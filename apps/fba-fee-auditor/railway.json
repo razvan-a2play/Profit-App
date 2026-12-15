@@ -1,0 +1,15 @@
+{
+  "$schema": "https://railway.com/railway.schema.json",
+  "build": {
+    "builder": "NIXPACKS",
+    "buildCommand": "pnpm install --frozen-lockfile && pnpm --filter @platform/fba-fee-auditor build",
+    "watchPatterns": ["/apps/fba-fee-auditor/**", "/packages/**", "/pnpm-lock.yaml"]
+  },
+  "deploy": {
+    "startCommand": "pnpm --filter @platform/fba-fee-auditor start",
+    "restartPolicyType": "ON_FAILURE",
+    "restartPolicyMaxRetries": 3,
+    "healthcheckPath": "/api/health",
+    "healthcheckTimeout": 100
+  }
+}

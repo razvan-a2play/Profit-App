@@ -1,3 +1,5 @@
+import { DATA_DIR } from "@/lib/dataDir";
+import { storageCostsMonth } from "@/lib/storageCosts";
 import { NextResponse } from "next/server";
 import fs from "node:fs";
 import path from "node:path";
@@ -14,7 +16,6 @@ export const maxDuration = 300;
  * is still being scanned it says so instead of reporting half the costs as
  * though they were all of them.
  */
-const DATA_DIR = path.join(process.cwd(), ".data");
 /** An unsettled month is re-derived after this long; a settled one never is. */
 const STALE_AFTER_MS = 45_000;
 
@@ -26,7 +27,9 @@ function cacheFile(month: string) {
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const month = url.searchParams.get("month");
-  const qs = month ? `?month=${encodeURIComponent(month)}` : "";
+  if (month && !/^\d{4}-\d{2}$/.test(month)) {
+    return NextResponse.json({ error: "month must look like 2026-08" }, { status: 400 });
+  }
   const refresh = url.searchParams.get("refresh") === "1";
 
   // The assessment is derived from the month's costs, so it is cached on the
@@ -45,10 +48,7 @@ export async function GET(req: Request) {
   }
 
   try {
-    const costs = await fetch(`${url.origin}/api/storage-costs${qs}`, { cache: "no-store" }).then((r) =>
-      r.json(),
-    );
-    if (costs.error) return NextResponse.json({ error: costs.error }, { status: 502 });
+    const costs = await storageCostsMonth(month ?? undefined);
 
     const awdStock = await fetchAwdStock(getGateway());
 

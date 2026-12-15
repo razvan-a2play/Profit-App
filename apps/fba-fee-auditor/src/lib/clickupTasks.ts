@@ -11,6 +11,7 @@
 // raised twice. On when CLICKUP_API_TOKEN, CLICKUP_LIST_ID and
 // CLICKUP_ASSIGNEE_ID are set. State lives in .data/clickup-tasks.json.
 
+import { dataFile } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { getProductLibraryConfig } from "./env";
@@ -30,7 +31,7 @@ import {
   type IssueSnapshot,
 } from "./feeIssues";
 
-const FILE = path.join(process.cwd(), ".data", "clickup-tasks.json");
+const FILE = dataFile("clickup-tasks.json");
 const API = "https://api.clickup.com/api/v2";
 
 /** Working days to open the case, from the day the task is created. */

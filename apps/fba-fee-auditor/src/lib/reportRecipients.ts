@@ -1,11 +1,12 @@
 // Who the monthly reports (FBA aged, AWD ageing) go to: a saved list, else
 // the Slack channel address from the re-measure alerts' recipients.
 
+import { dataFile } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { getMeasurementAlertState } from "@/lib/measurementAlerts";
 
-const FILE = path.join(process.cwd(), ".data", "aged-report.json");
+const FILE = dataFile("aged-report.json");
 
 export interface MonthlyReportStore {
   /** Comma-separated recipients. Default: the Slack channel the alerts go to. */

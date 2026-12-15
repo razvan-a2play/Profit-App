@@ -19,7 +19,7 @@ export default async function MeasurementCheckPage({ params }: { params: Promise
   const run = getRun(id);
   if (!run) notFound();
   const h = await headers();
-  const origin = `http://${h.get("host") ?? "localhost:3002"}`;
+  const origin = process.env.APP_URL?.replace(/\/+$/, "") || `http://${h.get("host") ?? "localhost:3002"}`;
   const when = new Date(run.ranAt).toLocaleString("en-US", { dateStyle: "full", timeStyle: "short" });
 
   return (

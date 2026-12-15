@@ -7,10 +7,10 @@
 // rates. It also lets us drop non-US fulfilment centres (Canada = `Y*`), which
 // matters because the Return Insights dashboard is filtered to United States.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "returns-csv.json");
 
 export interface ReturnsSkuStats {

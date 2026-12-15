@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev -p 3002 -H 127.0.0.1",
     "build": "next build",
-    "start": "next start -p 3002",
+    "start": "next start",
     "lint": "next lint",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
@@ -16,6 +16,7 @@
     "@platform/db-types": "workspace:*",
     "@platform/supply-chain-data": "workspace:*",
     "@platform/ui": "workspace:*",
+    "@supabase/ssr": "^0.5.2",
     "@supabase/supabase-js": "^2.53.0",
     "@tanstack/react-query": "^5.56.2",
     "@types/nodemailer": "^8.0.1",

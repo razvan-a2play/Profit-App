@@ -1,6 +1,7 @@
 // Thin server-side client for Amazon Stranded + Unfulfillable inventory reports.
 // Same shape/pattern as amazonReport.ts: request → reuse-latest-DONE → parse.
 
+import { dataFile } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { getSellerCentralConfig } from "./env";
@@ -10,7 +11,7 @@ import { getSellerCentralConfig } from "./env";
  * empties the in-memory caches) shows the last report with its date instead of
  * an error.
  */
-const AGED_DISK = path.join(process.cwd(), ".data", "aged-last.json");
+const AGED_DISK = dataFile("aged-last.json");
 function readAgedDisk(): AgedResult | null {
   try {
     return { ...(JSON.parse(fs.readFileSync(AGED_DISK, "utf8")) as AgedResult), stale: true };

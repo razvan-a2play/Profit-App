@@ -12,11 +12,11 @@
 // Kept inside the auditor rather than as a Product Library column so it doesn't
 // require a schema change to the supply-chain app.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { getSippPortfolio, isCertified } from "./sippPortfolio";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "sipp-certified.json");
 
 interface Stored {

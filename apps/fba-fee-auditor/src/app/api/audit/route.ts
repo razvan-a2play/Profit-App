@@ -50,7 +50,6 @@ async function respondWithRows(
   reportId: string,
   /** When Amazon produced the report: its fees are as of then. */
   reportCreatedAt: string,
-  origin: string,
   cached?: { cached: true; fetchedAt: string; note: string },
 ) {
   const [library, libraryIndex, hazmat, activeSkus, annualUnits] = await Promise.all([
@@ -58,7 +57,7 @@ async function respondWithRows(
     fetchProductIndex(),
     fetchHazmatFlags(),
     fetchActiveSkus(),
-    fetchAnnualUnits(origin),
+    fetchAnnualUnits(),
   ]);
 
   // Apply the Library's Dangerous Goods classification, SIPP status and units
@@ -190,7 +189,6 @@ async function respondWithRows(
 }
 
 export async function POST(req: Request) {
-  const origin = new URL(req.url).origin;
   let body: AuditRequestBody;
   try {
     body = (await req.json()) as AuditRequestBody;
@@ -250,7 +248,7 @@ export async function POST(req: Request) {
           // than making the tool unusable while Amazon's window is closed.
           const cached = getCachedFeeReport();
           if (!cached) throw e;
-          return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), origin, {
+          return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), {
             cached: true,
             fetchedAt: cached.fetchedAt,
             note:
@@ -271,7 +269,7 @@ export async function POST(req: Request) {
       // hours over numbers that haven't changed.
       const cached = getCachedFeeReport();
       if (cached) {
-        return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), origin, {
+        return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), {
           cached: true,
           fetchedAt: cached.fetchedAt,
           note:
@@ -308,7 +306,7 @@ export async function POST(req: Request) {
     // list carries its own time. Fall back to now only if Amazon gave neither.
     createdAt = createdAt ?? (await reportCreatedTime(reportId)) ?? new Date().toISOString();
     storeFeeReport(reportId, amazon.rows, createdAt);
-    return await respondWithRows(amazon.rows, reportId, createdAt, origin);
+    return await respondWithRows(amazon.rows, reportId, createdAt);
   } catch (err) {
     const message = err instanceof Error ? err.message : "Unknown error running the audit.";
     // Last resort: if anything above failed but we hold a good report, audit
@@ -316,7 +314,7 @@ export async function POST(req: Request) {
     const cached = getCachedFeeReport();
     if (cached) {
       try {
-        return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), origin, {
+        return await respondWithRows(cached.rows, cached.reportId, cachedCreatedAt(cached), {
           cached: true,
           fetchedAt: cached.fetchedAt,
           note: `Couldn't reach Amazon for a fresh fee report (${message}). Ran against the last good report, ${describeCacheAge(cached)}.`,

@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import { getMeasurementAlertState, verificationAppendix } from "@/lib/measurementAlerts";
 import { getRun } from "@/lib/measurementRuns";
 import { clickUpTasksHtml } from "@/lib/clickupTasks";
@@ -14,7 +15,7 @@ export const dynamic = "force-dynamic";
 
 /** The last check's email, rendered as it is sent (change alert or daily status). */
 export async function GET(req: Request) {
-  const origin = new URL(req.url).origin;
+  const origin = publicOrigin(req);
   const s = getMeasurementAlertState();
   const r = s.lastResult;
   const run = r?.runId ? getRun(r.runId) : null;

@@ -10,11 +10,11 @@
 // a throttled Amazon call never blanks the table, and so we don't re-pull a
 // year of orders on every page load.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { getSellerCentralConfig } from "./env";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "avg-price.json");
 const MIN_WINDOW_DAYS = 300;
 

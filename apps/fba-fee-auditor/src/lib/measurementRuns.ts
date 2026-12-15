@@ -5,6 +5,7 @@
 // The comparison names both Amazon reports and holds every product's numbers
 // from each, so a check can be verified long after the reports have expired.
 
+import { dataFile } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import type { ReportComparison } from "@/lib/reportComparison";
@@ -12,7 +13,7 @@ import type { FeeCheck } from "./feeCheck";
 import type { TaskEvent } from "./clickupTasks";
 import type { MeasurementChange } from "@/lib/measurementChanges";
 
-const DIR = path.join(process.cwd(), ".data", "measurement-checks");
+const DIR = dataFile("measurement-checks");
 
 export interface StoredRun {
   id: string;

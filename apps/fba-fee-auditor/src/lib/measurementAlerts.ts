@@ -11,6 +11,7 @@
 // .data/measurement-alerts.json, separate from the snapshot history, so a
 // manual audit run in between can't swallow a change.
 
+import { dataFile } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { auditFeeReport } from "@platform/calc";
@@ -37,7 +38,7 @@ import {
   type MeasurementChange,
 } from "@/lib/measurementChanges";
 
-const FILE = path.join(process.cwd(), ".data", "measurement-alerts.json");
+const FILE = dataFile("measurement-alerts.json");
 
 export interface MeasurementAlertSettings {
   email: string;
@@ -146,13 +147,13 @@ async function loadComparison(
  * Audit one fee report against the Library: Amazon's fee and measurement next
  * to what the approved box should cost, for every SKU not archived.
  */
-async function auditReport(rows: AmazonMeasuredRow[], createdAt: string, origin: string) {
+async function auditReport(rows: AmazonMeasuredRow[], createdAt: string) {
   const [library, hazmat, activeSkus, productIndex, annualUnits] = await Promise.all([
     fetchRealMeasurements(),
     fetchHazmatFlags(),
     fetchActiveSkus(),
     fetchProductIndex(),
-    fetchAnnualUnits(origin),
+    fetchAnnualUnits(),
   ]);
   const certified = getSippCertified();
   const reported = getSippReportedSkus();
@@ -178,11 +179,11 @@ async function auditReport(rows: AmazonMeasuredRow[], createdAt: string, origin:
 }
 
 /** The fee check for a report, or null if it can't be read or audited. */
-async function feeCheckFor(reportId: string, createdAt: string | null, origin: string, rows?: AmazonMeasuredRow[]): Promise<FeeCheck | null> {
+async function feeCheckFor(reportId: string, createdAt: string | null, rows?: AmazonMeasuredRow[]): Promise<FeeCheck | null> {
   try {
     const got = rows ? { ready: true, rows } : await fetchFeesRows(reportId);
     if (!got.ready) return null;
-    const audit = await auditReport(got.rows, createdAt ?? new Date().toISOString(), origin);
+    const audit = await auditReport(got.rows, createdAt ?? new Date().toISOString());
     return buildFeeCheck(audit.findings, reportId, createdAt);
   } catch {
     return null;
@@ -277,7 +278,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
     if (latest.reportId === s.lastReportId && !opts.force) {
       // No newer report: show the last comparison that was made, and check
       // the fees on the latest report again (the Library may have changed).
-      fc = await feeCheckFor(latest.reportId, latest.createdTime, opts.origin);
+      fc = await feeCheckFor(latest.reportId, latest.createdTime);
       tasks = await syncClickUpTasks(fc, []);
       const cmp = s.previousReportId
         ? await loadComparison(s.previousReportId, { reportId: latest.reportId, createdAt: latest.createdTime }, watched())
@@ -302,7 +303,7 @@ export async function runMeasurementCheck(opts: { force?: boolean; origin: strin
     const createdAt = latest.createdTime ?? ranAt;
     storeFeeReport(latest.reportId, amazon.rows, createdAt);
 
-    const audit = await auditReport(amazon.rows, createdAt, opts.origin);
+    const audit = await auditReport(amazon.rows, createdAt);
     fc = buildFeeCheck(audit.findings, latest.reportId, createdAt);
     await recordSnapshots(audit.findings, latest.reportId);
 
@@ -380,6 +381,6 @@ export function verificationAppendix(cmp: ReportComparison | null, runUrl: strin
       ? comparisonHtml(cmp)
       : `<p style="font-size:12px;color:#92400e">The previous report couldn't be loaded, so there is no side-by-side table this time.</p>`) +
     `<p style="margin:14px 0 0"><a href="${runUrl}" style="display:inline-block;background:#2f6fd6;color:#fff;padding:8px 14px;border-radius:6px;text-decoration:none;font-weight:600">View this check in the fee auditor</a></p>
-<p style="font-size:11px;color:#a1a1aa;margin:4px 0 0">Opens on the PC running the fee auditor. All checks: ${origin}/measurement-checks</p>`
+<p style="font-size:11px;color:#a1a1aa;margin:4px 0 0">${/localhost|127\.0\.0\.1/.test(origin) ? "Opens on the PC running the fee auditor. " : ""}All checks: ${origin}/measurement-checks</p>`
   );
 }

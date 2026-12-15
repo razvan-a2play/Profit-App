@@ -10,11 +10,11 @@
 // report falls back to it rather than erroring out. The response says which was
 // used and how old it is, so nobody mistakes cached numbers for live ones.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import type { AmazonMeasuredRow } from "@platform/calc";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "fee-report.json");
 
 export interface CachedFeeReport {

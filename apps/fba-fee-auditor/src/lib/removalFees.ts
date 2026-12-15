@@ -12,11 +12,11 @@
 // range $0.61–$5.01 across this catalogue, so a flat assumption is no good:
 // on a high-scrap SKU the disposal fee can swallow the entire saving.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 import { getSellerCentralConfig } from "./env";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "removal-fees.json");
 
 export interface RemovalRow {

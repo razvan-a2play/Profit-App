@@ -11,10 +11,10 @@
 // Exclude: FBA fulfilment fee, referral fee, storage, PPC — those are modelled
 // separately or cancel out in the returns decision.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "cogs.json");
 
 export interface CogsComponents {

@@ -15,10 +15,10 @@
 // billed-vs-published. That makes an Amazon billing mistake visible, which is
 // the whole point of the tool.
 
+import { DATA_DIR } from "./dataDir";
 import fs from "node:fs";
 import path from "node:path";
 
-const DATA_DIR = path.join(process.cwd(), ".data");
 const FILE = path.join(DATA_DIR, "rate-card.json");
 
 /** Matches FbaFeeRow in @platform/calc so it can override the built-in table. */

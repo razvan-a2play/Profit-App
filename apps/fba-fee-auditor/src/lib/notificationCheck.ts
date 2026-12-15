@@ -290,7 +290,7 @@ function renderAlertHtml(rule: NotificationRule, breachedSkus: BreachedSku[]): s
     </table>
     <p style="color:#6b7280;font-size:12px;margin-top:20px">
       Sent automatically by the FBA Fee Auditor. Manage rules at
-      <a href="http://localhost:3002/settings/notifications">/settings/notifications</a>.
+      <a href="${(process.env.APP_URL || "http://localhost:3002").replace(/\/+$/, "")}/settings/notifications">/settings/notifications</a>.
     </p>
   </div>`;
 }

@@ -1,3 +1,4 @@
+import { publicOrigin } from "@/lib/publicOrigin";
 import { NextResponse } from "next/server";
 import { fetchAged } from "@/lib/amazonInventory";
 import { rankAged, toAgedSku, totalAged } from "@/lib/agedInventory";
@@ -30,7 +31,7 @@ async function handle(req: Request) {
     dataAsOf: aged.dataAsOf ?? null,
     rows,
     totals: totalAged(rows),
-    origin: url.origin,
+    origin: publicOrigin(req),
   };
   const subject = (test ? "[Test] " : "") + agedReportSubject(input);
   const html = agedReportHtml(input);
