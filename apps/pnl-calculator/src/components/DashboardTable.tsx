@@ -269,7 +269,7 @@ export default function DashboardTable() {
               {!isCanada && <Th>COGS<br/><span className="font-normal normal-case opacity-70">Helium10</span></Th>}
               {!isCanada && <Th>Δ COGS</Th>}
               <Th>Referral</Th>
-              <Th title={isCanada ? `${schedule.label}: Amazon.ca fulfilment fee + 3.5% fuel surcharge − SIPP, weighted 9 months non-peak / 3 peak` : `${schedule.label}: fulfillment fee for the price column + ${(schedule.fuelSurchargeRate * 100).toFixed(1)}% fuel surcharge − SIPP + battery, weighted 9 months non-peak / 3 peak${schedule.peakEstimate ? " (peak estimated)" : ""}`}>
+              <Th title={isCanada ? `${schedule.label}: Amazon.ca fulfilment fee + 3.5% fuel surcharge − SIPP, weighted 9 months non-peak / 3 peak` : `${schedule.label}: fulfillment fee for the price column + ${(schedule.fuelSurchargeRate * 100).toFixed(1)}% fuel surcharge − SIPP + lithium battery fee, weighted 9 months non-peak / 3 peak${schedule.peakEstimate ? " (peak estimated)" : ""}`}>
                 FBA fee
               </Th>
               <Th>Ship&nbsp;+&nbsp;Storage</Th>

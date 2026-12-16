@@ -1165,13 +1165,37 @@ const ProductCard = memo<ProductCardProps>(({
                       htmlFor={`hazmat-${product.id}`} 
                       className="text-base font-semibold text-foreground cursor-pointer"
                     >
-                      Hazmat (Dangerous Goods)
+                      Amazon Hazmat Fees
                     </Label>
-                    <p id={`hazmat-help-${product.id}`} className="mt-1 text-xs text-muted-foreground">
-                      {isCanada
-                        ? "Amazon.ca fees stay at the regular rates: its dangerous-goods rates aren't in the calculator."
-                        : "Uses Amazon's higher dangerous-goods FBA fees and hazmat storage rates, and removes the SIPP discount. Tick it only if Amazon classifies the product as dangerous goods."}
-                    </p>
+                    {/* Status names are Amazon's own (Manage dangerous goods classification).
+                        Which one pays which rate was checked against Amazon's fee estimator,
+                        48 products, Dec 16, 2026: aerosols and flammables pay the hazmat
+                        table, lithium-battery products the regular one + $0.11. */}
+                    <div id={`hazmat-help-${product.id}`} className="mt-1 text-xs text-muted-foreground">
+                      {isCanada ? (
+                        <p>Amazon.ca fees stay at the regular rates: its dangerous-goods rates aren&apos;t in the calculator.</p>
+                      ) : (
+                        <>
+                          <p>
+                            Uses Amazon&apos;s higher hazmat FBA fees and storage rates, and removes the SIPP discount.
+                            Go by the product&apos;s status in Seller Central, under Manage dangerous goods classification:
+                          </p>
+                          <ul className="mt-1 list-disc space-y-1 pl-4">
+                            <li>
+                              <strong className="text-foreground">Dangerous Good Program Fulfillable</strong> (aerosols,
+                              flammable liquids): tick.
+                            </li>
+                            <li>
+                              <strong className="text-foreground">Dangerous Good FBA Fulfillable</strong> (such as lithium
+                              battery products): don&apos;t tick. It pays the regular fees.
+                            </li>
+                            <li>
+                              <strong className="text-foreground">Non-Dangerous Good</strong>: don&apos;t tick.
+                            </li>
+                          </ul>
+                        </>
+                      )}
+                    </div>
                   </div>
                 </div>
                 
@@ -1192,8 +1216,8 @@ const ProductCard = memo<ProductCardProps>(({
                     </Label>
                     <p id={`batteries-help-${product.id}`} className="mt-1 text-xs text-muted-foreground">
                       {isCanada
-                        ? "No effect on Amazon.ca: no battery fee is included in the Canadian numbers."
-                        : `Adds $${BATTERY_FEE_PER_UNIT.toFixed(2)} per unit, all year: Amazon's lithium battery fee. Tick it if the product is, contains or is sold with lithium batteries; the fee is for lithium only. If Amazon classifies the product as dangerous goods, tick Hazmat as well.`}
+                        ? "No effect on Amazon.ca: no lithium battery fee is included in the Canadian numbers."
+                        : `Adds $${BATTERY_FEE_PER_UNIT.toFixed(2)} per unit, all year: Amazon's lithium battery fee. Tick it if the product is, contains or is sold with lithium batteries; the fee is for lithium only. Lithium batteries alone don't bring hazmat fees.`}
                     </p>
                   </div>
                 </div>

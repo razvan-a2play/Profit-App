@@ -305,7 +305,7 @@ const ProductBasicInfo = memo<ProductBasicInfoProps>(({
               onCheckedChange={(checked) => updateProduct(product.id, 'containsBatteries', checked as boolean)}
             />
             <Label htmlFor={`batteries-${product.id}`} className="text-sm font-medium cursor-pointer">
-              Contains Batteries
+              Contains Lithium Batteries
             </Label>
           </div>
         </div>

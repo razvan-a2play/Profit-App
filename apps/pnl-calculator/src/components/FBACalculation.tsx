@@ -305,7 +305,7 @@ const FBACalculation: React.FC<FBACalculationProps> = ({
               )}
               {fees.batteryFee > 0 && (
                 <div className="flex justify-between">
-                  <span>+ Battery Fee:</span>
+                  <span>+ Lithium Battery Fee:</span>
                   <span>{$(fees.batteryFee)}</span>
                 </div>
               )}
