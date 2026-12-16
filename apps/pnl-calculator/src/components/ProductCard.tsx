@@ -1188,12 +1188,12 @@ const ProductCard = memo<ProductCardProps>(({
                       htmlFor={`batteries-${product.id}`} 
                       className="text-base font-semibold text-foreground cursor-pointer"
                     >
-                      Contains Batteries
+                      Contains Lithium Batteries
                     </Label>
                     <p id={`batteries-help-${product.id}`} className="mt-1 text-xs text-muted-foreground">
                       {isCanada
                         ? "No effect on Amazon.ca: no battery fee is included in the Canadian numbers."
-                        : `Adds $${BATTERY_FEE_PER_UNIT.toFixed(2)} per unit to the Amazon FBA fee, all year. Nothing else changes. If Amazon classifies the product as dangerous goods, tick Hazmat as well.`}
+                        : `Adds $${BATTERY_FEE_PER_UNIT.toFixed(2)} per unit, all year: Amazon's lithium battery fee. Tick it if the product is, contains or is sold with lithium batteries; the fee is for lithium only. If Amazon classifies the product as dangerous goods, tick Hazmat as well.`}
                     </p>
                   </div>
                 </div>

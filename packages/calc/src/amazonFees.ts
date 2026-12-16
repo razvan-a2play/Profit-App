@@ -9,7 +9,7 @@
 //   fulfillment fee for the price column  (rate card)
 //   + fuel & logistics surcharge          (% of that fee, rounded to the cent)
 //   - SIPP discount                       (flat, AFTER the surcharge)
-//   + battery fee                         (app setting, $0.11)
+//   + lithium battery fee                 (flat $0.11)
 //   = FBA fee per unit, separately for non-peak and holiday peak
 // Weighted = (non-peak x 9 + peak x 3) / 12: peak runs Oct 15 - Jan 14.
 
@@ -22,7 +22,7 @@ import {
 } from "./fbaFees";
 import { priceBandOf, type FeeSchedule, type PriceBand } from "./feeSchedules";
 
-/** Per-unit battery fee the calculator has always used for "Contains batteries". */
+/** Amazon's US lithium battery fee, per unit (Seller Central G9RJJ3KFHSF6YRAG). Lithium only. */
 export const BATTERY_FEE_PER_UNIT = 0.11;
 /** Months of the year at holiday-peak rates (Oct 15 - Jan 14). */
 export const PEAK_MONTHS = 3;
