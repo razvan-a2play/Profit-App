@@ -20,6 +20,7 @@ import {
 } from "@platform/calc";
 import type { Product } from "@/types/product";
 import { computeCanadaPnl } from "./canada-pnl";
+import { fbaStorageAvgFee } from "./fba-storage";
 
 export interface DashboardMetrics {
   cogs: number;
@@ -106,8 +107,8 @@ export function computeMetrics(
     calculatorMode: null,
   });
 
-  const storageFBAPerUnit =
-    shipping.cbfPerUnit * (product.amazonFBAAVGFee ?? 0) * (product.storageMonths ?? 0);
+  const storageRate = product.hazmat ? fbaStorageAvgFee(product) : (product.amazonFBAAVGFee ?? 0);
+  const storageFBAPerUnit = shipping.cbfPerUnit * storageRate * (product.storageMonths ?? 0);
   const shippingStorage = shipping.shippingToAMZ + storageFBAPerUnit;
 
   const tacosDollar = price * (tacosPercent / 100);

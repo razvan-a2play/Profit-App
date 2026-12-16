@@ -54,7 +54,8 @@ import { useFeeSchedule } from '@/lib/fee-schedule';
 import SummaryBar from './SummaryBar';
 import AmazonCanadaSection from './AmazonCanadaSection';
 import { computeCanadaPnl, caFulfillmentOf, fmtUsd } from '@/lib/canada-pnl';
-import { CA_FULFILLMENT_LABEL, type CaFulfillment } from '@platform/calc';
+import { fbaStorageAvgFee, regularFbaStorageAvgFee } from '@/lib/fba-storage';
+import { BATTERY_FEE_PER_UNIT, CA_FULFILLMENT_LABEL, type CaFulfillment } from '@platform/calc';
 
 // Marketing Percentage Input Component to handle controlled input with local state
 interface MarketingPercentageInputProps {
@@ -375,36 +376,7 @@ const ProductCard = memo<ProductCardProps>(({
   // Memoize storage metrics calculation to avoid redundant calculations
   const memoizedStorageMetrics = useMemo(() => {
     const { cbfPerUnit } = memoizedShippingCalculation;
-    
-    // Determine if product is oversize (Large bulky or Extra-large)
-    const lengthIn = (product.length || 0) / 2.54;
-    const widthIn = (product.width || 0) / 2.54;
-    const heightIn = (product.height || 0) / 2.54;
-    const weightLb = (product.weight || 0) / 0.453592;
-    const dims = [lengthIn, widthIn, heightIn].sort((a, b) => b - a);
-    const [longest, median, shortest] = dims;
-    
-    // Check size tier - oversize is Large bulky (>20lb or dims exceed large standard) or Extra-large
-    const isOversize = weightLb > 20 || longest > 18 || median > 14 || shortest > 8;
-    
-    // Calculate appropriate AVG fee based on hazmat status and size tier
-    let amazonFBAAVGFee: number;
-    if (product.hazmat) {
-      if (isOversize) {
-        // Use Hazmat Oversize rates
-        const nonPeak = product.hazmatOversizeStorageFeeNonPeak || 0.78;
-        const peak = product.hazmatOversizeStorageFeePeak || 2.43;
-        amazonFBAAVGFee = (nonPeak * 9 + peak * 3) / 12;
-      } else {
-        // Use Hazmat Standard rates
-        const nonPeak = product.hazmatStorageFeeNonPeak || 0.99;
-        const peak = product.hazmatStorageFeePeak || 3.63;
-        amazonFBAAVGFee = (nonPeak * 9 + peak * 3) / 12;
-      }
-    } else {
-      // Use regular FBA rates
-      amazonFBAAVGFee = (product.amazonFBAStorageFeeNonPeak * 9 + product.amazonFBAStorageFeePeak * 3) / 12;
-    }
+    const amazonFBAAVGFee = fbaStorageAvgFee(product);
     
     return calculateStorageMetrics({
       cbfPerUnit,  
@@ -416,14 +388,14 @@ const ProductCard = memo<ProductCardProps>(({
       width: product.width,
       height: product.height
     });
-  }, [memoizedShippingCalculation, product.amazonFBAStorageFeeNonPeak, product.amazonFBAStorageFeePeak, product.storageMonths, awdSetup, feeSchedule, product.length, product.width, product.height, product.hazmat, product.hazmatStorageFeeNonPeak, product.hazmatStorageFeePeak, product.hazmatOversizeStorageFeeNonPeak, product.hazmatOversizeStorageFeePeak]);
+  }, [memoizedShippingCalculation, product.amazonFBAStorageFeeNonPeak, product.amazonFBAStorageFeePeak, product.storageMonths, awdSetup, feeSchedule, product.length, product.width, product.height, product.weight, product.hazmat, product.hazmatStorageFeeNonPeak, product.hazmatStorageFeePeak, product.hazmatOversizeStorageFeeNonPeak, product.hazmatOversizeStorageFeePeak]);
 
   // Calculate regular (non-hazmat) storage for comparison when hazmat is enabled
   const regularStorageMetrics = useMemo(() => {
     if (!product.hazmat) return null;
     
     const { cbfPerUnit } = memoizedShippingCalculation;
-    const regularAVGFee = (product.amazonFBAStorageFeeNonPeak * 9 + product.amazonFBAStorageFeePeak * 3) / 12;
+    const regularAVGFee = regularFbaStorageAvgFee(product);
     
     return calculateStorageMetrics({
       cbfPerUnit,
@@ -437,33 +409,8 @@ const ProductCard = memo<ProductCardProps>(({
     });
   }, [memoizedShippingCalculation, product.amazonFBAStorageFeeNonPeak, product.amazonFBAStorageFeePeak, product.storageMonths, awdSetup, feeSchedule, product.length, product.width, product.height, product.hazmat]);
 
-  // Calculate hazmat-aware AVG fee for use in MCF and other calculations
-  const hazmatAwareAVGFee = useMemo(() => {
-    // Determine if product is oversize (Large bulky or Extra-large)
-    const lengthIn = (product.length || 0) / 2.54;
-    const widthIn = (product.width || 0) / 2.54;
-    const heightIn = (product.height || 0) / 2.54;
-    const weightLb = (product.weight || 0) / 0.453592;
-    const dims = [lengthIn, widthIn, heightIn].sort((a, b) => b - a);
-    const [longest, median, shortest] = dims;
-    
-    // Check size tier - oversize is Large bulky (>20lb or dims exceed large standard) or Extra-large
-    const isOversize = weightLb > 20 || longest > 18 || median > 14 || shortest > 8;
-    
-    if (product.hazmat) {
-      if (isOversize) {
-        const nonPeak = product.hazmatOversizeStorageFeeNonPeak || 0.78;
-        const peak = product.hazmatOversizeStorageFeePeak || 2.43;
-        return (nonPeak * 9 + peak * 3) / 12;
-      } else {
-        const nonPeak = product.hazmatStorageFeeNonPeak || 0.99;
-        const peak = product.hazmatStorageFeePeak || 3.63;
-        return (nonPeak * 9 + peak * 3) / 12;
-      }
-    } else {
-      return (product.amazonFBAStorageFeeNonPeak * 9 + product.amazonFBAStorageFeePeak * 3) / 12;
-    }
-  }, [product.length, product.width, product.height, product.weight, product.hazmat, product.amazonFBAStorageFeeNonPeak, product.amazonFBAStorageFeePeak, product.hazmatStorageFeeNonPeak, product.hazmatStorageFeePeak, product.hazmatOversizeStorageFeeNonPeak, product.hazmatOversizeStorageFeePeak]);
+  // Storage rate this product pays (hazmat rates when ticked), for the P&L total and MCF
+  const hazmatAwareAVGFee = fbaStorageAvgFee(product);
 
   // Handle SKU selection and auto-population
   const handleSKUSelect = (productData: any) => {
@@ -747,10 +694,9 @@ const ProductCard = memo<ProductCardProps>(({
     const shippingToAWDCost = cbmPerUnit * product.shippingToAWD;
     const awdReceivingCost = units > 0 ? awdRates.processingPerBox / units : 0;
     const transferAWDToFBACost = cbfPerUnit * awdRates.transportationPerCuft;
-    const amazonFBAAVGFee = (product.amazonFBAStorageFeeNonPeak * 9 + product.amazonFBAStorageFeePeak * 3) / 12;
     const storageResults = calculateStorageMetrics({
       cbfPerUnit,
-      amazonFBAAVGFee,
+      amazonFBAAVGFee: hazmatAwareAVGFee,
       storageMonths: product.storageMonths,
       awd: { schedule: feeSchedule, setup: awdSetup }
     });
@@ -882,10 +828,9 @@ const ProductCard = memo<ProductCardProps>(({
           const shippingToAWDCost = cbmPerUnit * product.shippingToAWD;
           const awdReceivingCost = units > 0 ? awdRates.processingPerBox / units : 0;
           const transferAWDToFBACost = cbfPerUnit * awdRates.transportationPerCuft;
-          const amazonFBAAVGFee = (product.amazonFBAStorageFeeNonPeak * 9 + product.amazonFBAStorageFeePeak * 3) / 12;
           const storageResults = calculateStorageMetrics({
             cbfPerUnit,
-            amazonFBAAVGFee,
+            amazonFBAAVGFee: hazmatAwareAVGFee,
             storageMonths: product.storageMonths,
             awd: { schedule: feeSchedule, setup: awdSetup }
           });
@@ -1207,34 +1152,50 @@ const ProductCard = memo<ProductCardProps>(({
               
               {/* Hazmat and Batteries Checkboxes */}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="flex items-center gap-3 pt-3 pb-2 px-3 rounded-md bg-muted/30 border border-border">
+                <div className="flex items-start gap-3 pt-3 pb-2 px-3 rounded-md bg-muted/30 border border-border">
                   <Checkbox
                     id={`hazmat-${product.id}`}
+                    aria-describedby={`hazmat-help-${product.id}`}
                     checked={product.hazmat || false}
                     onCheckedChange={(checked) => updateProduct(product.id, 'hazmat', checked as boolean)}
                     className="h-5 w-5"
                   />
-                  <Label 
-                    htmlFor={`hazmat-${product.id}`} 
-                    className="text-base font-semibold text-foreground cursor-pointer"
-                  >
-                    Hazmat (Dangerous Goods)
-                  </Label>
+                  <div>
+                    <Label 
+                      htmlFor={`hazmat-${product.id}`} 
+                      className="text-base font-semibold text-foreground cursor-pointer"
+                    >
+                      Hazmat (Dangerous Goods)
+                    </Label>
+                    <p id={`hazmat-help-${product.id}`} className="mt-1 text-xs text-muted-foreground">
+                      {isCanada
+                        ? "Amazon.ca fees stay at the regular rates: its dangerous-goods rates aren't in the calculator."
+                        : "Uses Amazon's higher dangerous-goods FBA fees and hazmat storage rates, and removes the SIPP discount. Tick it only if Amazon classifies the product as dangerous goods."}
+                    </p>
+                  </div>
                 </div>
                 
-                <div className="flex items-center gap-3 pt-3 pb-2 px-3 rounded-md bg-muted/30 border border-border">
+                <div className="flex items-start gap-3 pt-3 pb-2 px-3 rounded-md bg-muted/30 border border-border">
                   <Checkbox
                     id={`batteries-${product.id}`}
+                    aria-describedby={`batteries-help-${product.id}`}
                     checked={product.containsBatteries || false}
                     onCheckedChange={(checked) => updateProduct(product.id, 'containsBatteries', checked as boolean)}
                     className="h-5 w-5"
                   />
-                  <Label 
-                    htmlFor={`batteries-${product.id}`} 
-                    className="text-base font-semibold text-foreground cursor-pointer"
-                  >
-                    Contains Batteries
-                  </Label>
+                  <div>
+                    <Label 
+                      htmlFor={`batteries-${product.id}`} 
+                      className="text-base font-semibold text-foreground cursor-pointer"
+                    >
+                      Contains Batteries
+                    </Label>
+                    <p id={`batteries-help-${product.id}`} className="mt-1 text-xs text-muted-foreground">
+                      {isCanada
+                        ? "No effect on Amazon.ca: no battery fee is included in the Canadian numbers."
+                        : `Adds $${BATTERY_FEE_PER_UNIT.toFixed(2)} per unit to the Amazon FBA fee, all year. Nothing else changes. If Amazon classifies the product as dangerous goods, tick Hazmat as well.`}
+                    </p>
+                  </div>
                 </div>
               </div>
               
@@ -3295,8 +3256,7 @@ const ProductCard = memo<ProductCardProps>(({
                     const transferAWDToFBACost = cbfPerUnit * awdRates.transportationPerCuft;
                     
                     // Storage FBA calculation: storageMonths × Amazon FBA AVG Fee (per cbf) × CBF per Unit
-                    const amazonFBAAVGFee = (product.amazonFBAStorageFeeNonPeak * 9 + product.amazonFBAStorageFeePeak * 3) / 12;
-                    const storageFBACost = product.storageMonths * amazonFBAAVGFee * cbfPerUnit;
+                    const storageFBACost = product.storageMonths * hazmatAwareAVGFee * cbfPerUnit;
                     
                     // Storage AWD calculation  
                     const storageAWDCost = awdStorageCost(cbfPerUnit, product.storageMonths, feeSchedule, awdSetup);
