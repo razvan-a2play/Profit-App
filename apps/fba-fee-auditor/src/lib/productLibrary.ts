@@ -171,17 +171,33 @@ export async function fetchActiveSkus(): Promise<Set<string>> {
 }
 
 export interface HazmatFlags {
-  /** sku (lowercased) → true when the product is hazmat or contains a battery. */
+  /** sku (lowercased) → true when the Library marks the product hazmat. */
   flags: Record<string, boolean>;
-  /** False when the Library doesn't track hazmat yet (columns absent). */
+  /** False when the Library doesn't track hazmat yet (column absent). */
   available: boolean;
 }
 
 /**
+ * Only `is_hazmat` counts. A battery alone doesn't put a product on Amazon's
+ * Dangerous Goods rates: lithium batteries add a flat $0.11 per unit (Seller
+ * Central G9RJJ3KFHSF6YRAG), and other batteries add nothing.
+ */
+export function hazmatFlagsOf(
+  rows: ReadonlyArray<{ sku: string | null; is_hazmat: boolean | null }>,
+): Record<string, boolean> {
+  const flags: Record<string, boolean> = {};
+  for (const row of rows) {
+    const sku = row.sku?.trim();
+    if (sku) flags[sku.toLowerCase()] = row.is_hazmat === true;
+  }
+  return flags;
+}
+
+/**
  * Read each product's Dangerous Goods classification. Defensive: if the
- * is_hazmat/contains_battery columns don't exist yet (migration not applied),
- * returns available:false so the auditor leaves hazmat detection OFF rather
- * than false-flagging every genuinely-hazmat SKU.
+ * is_hazmat column doesn't exist yet (migration not applied), returns
+ * available:false so the auditor leaves hazmat detection OFF rather than
+ * false-flagging every genuinely-hazmat SKU.
  */
 export async function fetchHazmatFlags(): Promise<HazmatFlags> {
   const cfg = getProductLibraryConfig();
@@ -191,22 +207,14 @@ export async function fetchHazmatFlags(): Promise<HazmatFlags> {
     auth: { persistSession: false, autoRefreshToken: false },
   });
 
-  const { data, error } = await client.from("products").select("sku,is_hazmat,contains_battery");
+  const { data, error } = await client.from("products").select("sku,is_hazmat");
   if (error) {
-    // Most likely the columns don't exist yet — treat hazmat as untracked.
+    // Most likely the column doesn't exist yet — treat hazmat as untracked.
     return { flags: {}, available: false };
   }
 
-  const flags: Record<string, boolean> = {};
-  for (const row of (data ?? []) as unknown as {
-    sku: string | null;
-    is_hazmat: boolean | null;
-    contains_battery: boolean | null;
-  }[]) {
-    const sku = row.sku?.trim();
-    if (sku) flags[sku.toLowerCase()] = Boolean(row.is_hazmat) || Boolean(row.contains_battery);
-  }
-  return { flags, available: true };
+  const rows = (data ?? []) as unknown as { sku: string | null; is_hazmat: boolean | null }[];
+  return { flags: hazmatFlagsOf(rows), available: true };
 }
 
 /**
