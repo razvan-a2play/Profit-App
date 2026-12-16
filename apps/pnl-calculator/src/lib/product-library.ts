@@ -8,6 +8,9 @@
  * every product added to the Library since. The merge keeps that table's rows
  * as they are (their dims feed saved P&Ls) and adds each Library product it
  * doesn't have.
+ *
+ * The Library's "contains battery" flag is left out on purpose: it covers any
+ * battery, while Amazon's fee is for lithium only. That box is ticked by hand.
  */
 
 export interface LibraryBox {
@@ -27,7 +30,6 @@ export interface LibraryProduct {
   unit: LibraryBox | null;
   carton: (LibraryBox & { units: number | null }) | null;
   hazmat: boolean;
-  containsBattery: boolean;
 }
 
 export type LibraryLoad =
@@ -54,7 +56,6 @@ export interface ProductInfoLike {
   /** Set when the product is in the Product Library. */
   libraryStatus?: string;
   hazmat?: boolean;
-  containsBatteries?: boolean;
 }
 
 export interface SpecRow {
@@ -129,7 +130,6 @@ export function libraryProductToInfo(p: LibraryProduct): ProductInfoLike {
     "Units/carton": p.carton?.units ?? null,
     libraryStatus: p.status,
     hazmat: p.hazmat,
-    containsBatteries: p.containsBattery,
   };
 }
 
@@ -154,7 +154,6 @@ export function mergeLibraryProducts<T extends ProductInfoLike>(
       "Product Name": r["Product Name"] || lib.name,
       libraryStatus: lib.status,
       hazmat: r.hazmat ?? lib.hazmat,
-      containsBatteries: r.containsBatteries ?? lib.containsBattery,
     };
   });
   const added: string[] = [];

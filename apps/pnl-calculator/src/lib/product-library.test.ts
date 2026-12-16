@@ -40,7 +40,6 @@ const lib = (sku: string, o: Partial<LibraryProduct> = {}): LibraryProduct => ({
   unit: { lengthCm: 26.5, widthCm: 1.7, heightCm: 15.8, weightKg: 0.25 },
   carton: { lengthCm: 52, widthCm: 29, heightCm: 38, weightKg: 19, units: 60 },
   hazmat: false,
-  containsBattery: false,
   ...o,
 });
 
@@ -79,9 +78,14 @@ describe("mergeLibraryProducts", () => {
     expect(rows[0].ASIN).toBe("ASIN-SEZ0101011"); // filled only because the P&L row had none
   });
 
-  it("carries the Library's dangerous-goods flags", () => {
-    const { rows } = mergeLibraryProducts([], [lib("X1", { hazmat: true, containsBattery: true })]);
-    expect(rows[0].hazmat).toBe(true);
-    expect(rows[0].containsBatteries).toBe(true);
+  it("carries the Library's hazmat flag but never a battery one", () => {
+    // Even if a Library row still has the flag: it covers any battery type.
+    const withBattery = { ...lib("X1", { hazmat: true }), containsBattery: true };
+    const { rows } = mergeLibraryProducts([info("X2")], [withBattery, { ...withBattery, sku: "X2" }]);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(row.hazmat).toBe(true);
+      expect(row).not.toHaveProperty("containsBatteries");
+    }
   });
 });

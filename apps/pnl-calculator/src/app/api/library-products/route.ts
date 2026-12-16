@@ -59,8 +59,8 @@ export async function GET(req: NextRequest) {
       .select("product_id,asin,status")
       .eq("channel", "Amazon")
       .eq("marketplace", "US"),
-    // Dangerous-goods flags; older Library schemas don't have them.
-    lib.from("products").select("id,is_hazmat,contains_battery"),
+    // Hazmat flag; older Library schemas don't have it.
+    lib.from("products").select("id,is_hazmat"),
   ]);
   const failed = products.error ?? specs.error ?? listings.error;
   if (failed) return reply({ state: "error", message: `Product Library read failed: ${failed.message}` }, 502);
@@ -76,9 +76,9 @@ export async function GET(req: NextRequest) {
     if (!l.asin) continue;
     if (!usAsin.has(l.product_id) || l.status === "active") usAsin.set(l.product_id, l.asin);
   }
-  const dg = new Map<string, { is_hazmat: boolean | null; contains_battery: boolean | null }>();
+  const dg = new Map<string, { is_hazmat: boolean | null }>();
   if (!flags.error) {
-    for (const f of (flags.data ?? []) as { id: string; is_hazmat: boolean | null; contains_battery: boolean | null }[]) {
+    for (const f of (flags.data ?? []) as { id: string; is_hazmat: boolean | null }[]) {
       dg.set(f.id, f);
     }
   }
@@ -102,7 +102,6 @@ export async function GET(req: NextRequest) {
       unit: specToBox(pickBestSpec(s?.unit ?? [])),
       carton: specToCarton(pickBestSpec(s?.carton ?? [])),
       hazmat: dg.get(p.id)?.is_hazmat === true,
-      containsBattery: dg.get(p.id)?.contains_battery === true,
     });
   }
   out.sort((a, b) => a.sku.localeCompare(b.sku));

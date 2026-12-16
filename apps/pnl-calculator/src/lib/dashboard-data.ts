@@ -294,7 +294,7 @@ function synthesizeFromH10(
     notes: "",
     sippEligibleOverride: true,
     hazmat: info?.hazmat ?? false,
-    containsBatteries: info?.containsBatteries ?? false,
+    containsBatteries: false,
     savedVersions: [],
   };
 }

@@ -500,9 +500,8 @@ const ProductCard = memo<ProductCardProps>(({
         updates.masterCartonWeight = productInfo['Carton weight'];
       }
 
-      // Dangerous goods, as the Product Library records them.
+      // Hazmat, as the Product Library records it. Lithium batteries are ticked by hand.
       if (productInfo.hazmat) updates.hazmat = true;
-      if (productInfo.containsBatteries) updates.containsBatteries = true;
 
       // Apply all updates at once
       batchUpdateProduct(product.id, updates);
